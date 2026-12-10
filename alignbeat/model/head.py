@@ -60,7 +60,7 @@ def calibrate_event_logits(class_logits, onset_feature, calibrator):
     return torch.cat((log_event.unsqueeze(-1) + log_conditional_class,
                       log_background.unsqueeze(-1)), dim=-1)
 
-def monotonic_times(r):
+def monotonic_times(r, max_offset=MAX_OFFSET):
     """t_hat_j = (j + 1/2)/N + MAX_OFFSET * tanh(r_j)/N.
 
     Strictly increasing for any r, since centres are 1/N apart and offsets are bounded
@@ -68,9 +68,12 @@ def monotonic_times(r):
     coupled every candidate to every increment before it (moving one 80 ms cost its
     neighbour 17 ms, corr -0.61) and saturated its reach at ~68 ms.
     """
+    work_dtype = (torch.float32 if r.dtype in (torch.float16, torch.bfloat16)
+                  else r.dtype)
+    r_work = r.to(dtype=work_dtype)
     N = r.shape[-1]
-    centre = (torch.arange(N, device=r.device, dtype=r.dtype) + 0.5) / N
-    return centre + MAX_OFFSET * torch.tanh(r) / N
+    centre = (torch.arange(N, device=r.device, dtype=work_dtype) + 0.5) / N
+    return centre + float(max_offset) * torch.tanh(r_work) / N
 
 def sinusoidal(position, dim):
     """Standard sinusoidal features of a (B, N) real position -> (B, N, dim)."""
@@ -84,8 +87,16 @@ class SubsetSelectionHead(nn.Module):
     """Encoder features -> N candidates -> (class logits, monotone times)."""
 
     def __init__(self, feature_size=256, hidden_size=256,
-                 attention_layers=0, attention_heads=4):
+                 attention_layers=0, attention_heads=4,
+                 num_classes=NUM_CLASSES, max_offset=MAX_OFFSET):
         super(SubsetSelectionHead, self).__init__()
+
+        self.num_classes = int(num_classes)
+        self.max_offset = float(max_offset)
+        if self.num_classes < 2:
+            raise ValueError("num_classes must be at least 2")
+        if not 0.0 <= self.max_offset < 0.5:
+            raise ValueError("max_offset must be in [0, 0.5)")
 
         self.input_norm = nn.LayerNorm(feature_size)
 
@@ -104,7 +115,7 @@ class SubsetSelectionHead(nn.Module):
             self.candidate_attention = nn.TransformerEncoder(
                 layer, attention_layers, norm=nn.LayerNorm(hidden_size))
 
-        self.class_head = nn.Linear(hidden_size, NUM_CLASSES)
+        self.class_head = nn.Linear(hidden_size, self.num_classes)
         self.regression_head = nn.Linear(hidden_size, 1)
 
         self._initialize_weights()
@@ -131,7 +142,7 @@ class SubsetSelectionHead(nn.Module):
         z = self.trunk(z)
 
         r = self.regression_head(z).squeeze(dim=2)      # (B, N)
-        t_hat = monotonic_times(r)
+        t_hat = monotonic_times(r, max_offset=self.max_offset)
 
         z_class = z
         if self.candidate_attention is not None:
@@ -148,21 +159,33 @@ class SubsetHead(nn.Module):
 
     def __init__(self, input_dim, num_candidates, attention_layers=0,
                  train_length=1500, downsample_stages=None,
-                 onset_adjustment=False):
+                 onset_adjustment=False, num_classes=NUM_CLASSES,
+                 identity_candidates=False, max_offset=MAX_OFFSET):
         super().__init__()
 
-        self.downsample = Downsample(input_dim, num_candidates,
-                                     fragment_frames=train_length,
-                                     stages=downsample_stages)
+        self.identity_candidates = bool(identity_candidates)
+        if self.identity_candidates:
+            if int(num_candidates) != int(train_length):
+                raise ValueError(
+                    "identity candidates require num_candidates == train_length")
+            self.downsample = None
+        else:
+            self.downsample = Downsample(input_dim, num_candidates,
+                                         fragment_frames=train_length,
+                                         stages=downsample_stages)
         self.head = SubsetSelectionHead(
-            feature_size=input_dim, attention_layers=attention_layers)
+            feature_size=input_dim, attention_layers=attention_layers,
+            num_classes=num_classes, max_offset=max_offset)
 
         self.onset_adjustment = bool(onset_adjustment)
+        if self.onset_adjustment and int(num_classes) != NUM_CLASSES:
+            raise ValueError("onset adjustment currently supports the three-class head")
         self.event_calibrator = nn.Linear(2, 1) if self.onset_adjustment else None
         if self.onset_adjustment:
             self.initialize_event_calibrator()
 
-        self.num_candidates = self.downsample.num_candidates
+        self.num_candidates = (int(num_candidates) if self.identity_candidates
+                               else self.downsample.num_candidates)
 
     def initialize_event_calibrator(self):
         """Start as an exact identity adjustment to the original event probabilities."""
@@ -174,10 +197,11 @@ class SubsetHead(nn.Module):
             self.event_calibrator.weight[0, 0] = 1.0
 
     def forward(self, x, onset_strength=None):
-        z = self.downsample(x) # (B, T, dim) -> (B, N, dim)
+        z = x if self.identity_candidates else self.downsample(x)
         out = self.head(z.transpose(1, 2))     # the head wants channel-first
 
-        downsample_factor = self.downsample.time_scale(x.shape[1])
+        downsample_factor = (1.0 if self.identity_candidates
+                             else self.downsample.time_scale(x.shape[1]))
         t_hat = out[1] if downsample_factor == 1.0 else out[1] * downsample_factor
 
         class_logits = out[0]

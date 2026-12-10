@@ -52,7 +52,8 @@ def _get_fragment_batch(mel, fragment_offsets, fragment_size):
     return fragment_batch
 
 
-def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None):
+def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None,
+                                return_encoder_features=False):
     """Every candidate the piece produces, trimmed to its owning fragment and ordered.
 
     Candidates rather than decoded events, so a read-out needing the whole piece at once
@@ -78,6 +79,7 @@ def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None):
     fragments_t_hat = fragments_prediction["t_hat"].float()
 
     kept_logits, kept_frames, kept_fragment = [], [], []
+    kept_features = []
     for index, (offset, keep_start, keep_end) in enumerate(fragment_offsets):
         absolute = offset + fragments_t_hat[index] * fragment_size
         inside = _inside(absolute, keep_start, keep_end, total_frames)
@@ -85,11 +87,20 @@ def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None):
         kept_frames.append(absolute[inside])
         kept_fragment.append(torch.full((int(inside.sum()),), index,
                                         dtype=torch.long, device=mel.device))
+        if return_encoder_features:
+            if "encoder_features" not in fragments_prediction:
+                raise ValueError("model output has no encoder_features to stitch")
+            first = max(0, keep_start - offset)
+            last = min(fragment_size, keep_end - offset)
+            kept_features.append(fragments_prediction["encoder_features"][index, first:last])
 
     frames_of_fragments = torch.cat(kept_frames)
     order = torch.argsort(frames_of_fragments)
-    return (torch.cat(kept_logits)[order], frames_of_fragments[order],
-            torch.cat(kept_fragment)[order])
+    output = (torch.cat(kept_logits)[order], frames_of_fragments[order],
+              torch.cat(kept_fragment)[order])
+    if return_encoder_features:
+        return (*output, torch.cat(kept_features))
+    return output
 
 
 def _inside(absolute, keep_start, keep_end, total_frames):
