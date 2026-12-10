@@ -53,7 +53,8 @@ def _get_fragment_batch(mel, fragment_offsets, fragment_size):
 
 
 def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None,
-                                return_encoder_features=False):
+                                return_encoder_features=False,
+                                mixed_precision=False, window_batch_size=8):
     """Every candidate the piece produces, trimmed to its owning fragment and ordered.
 
     Candidates rather than decoded events, so a read-out needing the whole piece at once
@@ -72,11 +73,24 @@ def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None,
     fragment_offsets = get_fragment_offsets(total_frames, fragment_size, border_size)
     fragment_batch = _get_fragment_batch(mel, fragment_offsets, fragment_size)
 
-    with torch.no_grad():
-        fragments_prediction = model(torch.stack(fragment_batch))
+    use_amp = bool(mixed_precision and mel.device.type == "cuda")
+    if window_batch_size < 1:
+        raise ValueError("window_batch_size must be positive")
+    fragments_class_logits, fragments_t_hat, fragments_encoder_features = [], [], []
+    with torch.no_grad(), torch.autocast(
+            device_type=mel.device.type, dtype=torch.float16, enabled=use_amp):
+        for start in range(0, len(fragment_batch), window_batch_size):
+            prediction = model(torch.stack(
+                fragment_batch[start:start + window_batch_size]))
+            fragments_class_logits.append(prediction["class_logits"].float())
+            fragments_t_hat.append(prediction["t_hat"].float())
+            if return_encoder_features:
+                fragments_encoder_features.append(prediction["encoder_features"])
 
-    fragments_class_logits = fragments_prediction["class_logits"].float()
-    fragments_t_hat = fragments_prediction["t_hat"].float()
+    fragments_class_logits = torch.cat(fragments_class_logits)
+    fragments_t_hat = torch.cat(fragments_t_hat)
+    if return_encoder_features:
+        fragments_encoder_features = torch.cat(fragments_encoder_features)
 
     kept_logits, kept_frames, kept_fragment = [], [], []
     kept_features = []
@@ -88,11 +102,9 @@ def predict_and_stitch_fragments(mel, model, fragment_size, border_size=None,
         kept_fragment.append(torch.full((int(inside.sum()),), index,
                                         dtype=torch.long, device=mel.device))
         if return_encoder_features:
-            if "encoder_features" not in fragments_prediction:
-                raise ValueError("model output has no encoder_features to stitch")
             first = max(0, keep_start - offset)
             last = min(fragment_size, keep_end - offset)
-            kept_features.append(fragments_prediction["encoder_features"][index, first:last])
+            kept_features.append(fragments_encoder_features[index, first:last])
 
     frames_of_fragments = torch.cat(kept_frames)
     order = torch.argsort(frames_of_fragments)

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import soxr
 import torch
 
-from alignbeat.inference.decode import decode
+from alignbeat.inference.decode import decode_four_class_greedy
 from alignbeat.inference.meter import infer_constant_meter
 from alignbeat.inference.stitching import predict_and_stitch_fragments
 from alignbeat.model.meter import MetricalReadout
@@ -24,19 +25,23 @@ class MeasureThisPredictor:
     """
 
     def __init__(self, acoustic_checkpoint, internal_checkpoint,
-                 external_checkpoint, device="cpu"):
+                 external_checkpoint, device="cpu", grouping_checkpoint=None):
         self.device = torch.device(device)
-        self.model = MeasureThisTracker().to(self.device)
-        acoustic = torch.load(acoustic_checkpoint, map_location="cpu",
-                              weights_only=True)
-        state = acoustic["model_state_dict"]
-        state = {key.removeprefix("model."): value for key, value in state.items()
-                 if key.startswith("model.")}
-        self.model.load_state_dict(state, strict=True)
-        self.model.eval()
+        self.model = self._load_acoustic(acoustic_checkpoint)
+        self.grouping_model = (self._load_acoustic(grouping_checkpoint)
+                               if grouping_checkpoint else None)
 
         self.internal_readout = self._load_readout(internal_checkpoint)
         self.external_readout = self._load_readout(external_checkpoint)
+
+    def _load_acoustic(self, path):
+        model = MeasureThisTracker().to(self.device)
+        acoustic = torch.load(path, map_location="cpu", weights_only=True)
+        state = acoustic["model_state_dict"]
+        state = {key.removeprefix("model."): value for key, value in state.items()
+                 if key.startswith("model.")}
+        model.load_state_dict(state, strict=True)
+        return model.eval()
 
     def _load_readout(self, path):
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
@@ -58,11 +63,14 @@ class MeasureThisPredictor:
             root / "beat_synchronous_meter" / "checkpoints" /
             f"fold{fold}_C0-IE_step1000.pt",
             device=device,
+            grouping_checkpoint=(root / "checkpoints" /
+                                 f"fold{fold}_A0_step0500.pt"),
         )
 
     @torch.inference_mode()
     def predict_mel(self, mel, *, fps=50, fragment_size=1500,
-                    event_threshold=0.5, subdivision_threshold=0.5):
+                    stitch_border=150, event_threshold=0.5,
+                    subdivision_threshold=0.5, mixed_precision=True):
         mel = torch.as_tensor(mel, dtype=torch.float32, device=self.device)
         if mel.ndim != 2 or mel.shape[-1] != 128:
             raise ValueError("mel must have shape [frames,128]")
@@ -72,28 +80,31 @@ class MeasureThisPredictor:
             raise ValueError("the spectrogram is empty")
 
         logits, frames, _fragment, features = predict_and_stitch_fragments(
-            mel, self.model, fragment_size, return_encoder_features=True)
+            mel, self.model, fragment_size, border_size=stitch_border,
+            return_encoder_features=True, mixed_precision=mixed_precision)
+        grouping_logits, grouping_frames = logits, frames
+        if self.grouping_model is not None:
+            grouping_logits, grouping_frames, _ = predict_and_stitch_fragments(
+                mel, self.grouping_model, fragment_size,
+                border_size=stitch_border, return_encoder_features=False,
+                mixed_precision=mixed_precision)
+        # Match historical greedy decoding's half-open recording interval.
+        valid = (frames >= 0) & (frames < mel.shape[0])
+        logits, frames = logits[valid], frames[valid]
+        grouping_valid = ((grouping_frames >= 0)
+                          & (grouping_frames < mel.shape[0]))
+        grouping_logits = grouping_logits[grouping_valid]
+        grouping_frames = grouping_frames[grouping_valid]
         probabilities = logits.float().softmax(dim=-1)
-
-        # The AlignBeat decoder expects DB/B/background. Marginalizing SD with BG
-        # preserves the beat-existence mass DB+B and leaves SD available below.
-        decoder_logits = torch.stack((
-            probabilities[:, 0].clamp_min(1e-12).log(),
-            probabilities[:, 1].clamp_min(1e-12).log(),
-            probabilities[:, 2:4].sum(dim=-1).clamp_min(1e-12).log(),
-        ), dim=-1)
-        classes, event_frames, _ = decode(
-            decoder_logits, frames, tau=event_threshold, read_out="per_event")
+        classes, event_frames, downbeats, subdivision_frames = (
+            decode_four_class_greedy(
+                logits, frames, mel.shape[0], tau=event_threshold,
+                subdivision_tau=subdivision_threshold))
         # The beat list is the complete beat sequence; downbeats are a subset of it.
         beats = event_frames
-        downbeats = event_frames[classes == 0]
-
-        sd_mask = ((probabilities[:, 2] >= subdivision_threshold)
-                   & ((probabilities[:, 0] + probabilities[:, 1]) < event_threshold))
-        subdivision_frames = frames[sd_mask]
 
         meter = infer_constant_meter(
-            features, logits, frames, self.internal_readout,
+            features, grouping_logits, grouping_frames, self.internal_readout,
             self.external_readout, valid_frames=mel.shape[0],
             threshold=event_threshold,
         )
@@ -108,7 +119,9 @@ class MeasureThisPredictor:
             subdivision_counts = mel.new_zeros((0, 2))
             count_predictions = torch.zeros(0, dtype=torch.long, device=self.device)
 
-        seconds = lambda values: (values / float(fps)).detach().cpu().numpy()
+        # Match the historical evaluator: move float32 frame positions to NumPy
+        # before dividing, since GPU float32 division can round one ULP differently.
+        seconds = lambda values: values.detach().cpu().numpy().astype(np.float32) / float(fps)
         return {
             "beat_times": seconds(beats),
             "downbeat_times": seconds(downbeats),

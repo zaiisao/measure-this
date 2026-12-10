@@ -28,14 +28,26 @@ reconstruction.
 The frozen evaluation configuration is `q6_hybrid_C0I_C1acf`:
 
 1. A5 four-class acoustic AlignBeat model, with output order `DB/B/SD/BG`.
-2. C0-I six-class linear readout for internal G evidence.
-3. C0-IE six-class linear readout for S evidence, trained with internal and
+2. A0 step-500 four-class acoustic checkpoint supplies the conditional DB/B
+   sequence used by the selected C1 beat-index ACF calculation.
+3. C0-I six-class linear readout for internal G evidence over A5 features.
+4. C0-IE six-class linear readout for S evidence, trained with internal and
    external metrical supervision.
-4. C1 beat-index autocorrelation probabilities for G at lags 2, 3, and 4.
-5. Equal-weight product of C0-I G probabilities and C1 probabilities.
-6. An unconditional-G approximation: multiply the fused G probabilities by
+5. C1 beat-index autocorrelation probabilities for G at lags 2, 3, and 4,
+   computed from the A0 conditional DB/B values at every beat candidate.
+6. Equal-weight product of C0-I G probabilities and C1 probabilities.
+7. An unconditional-G approximation: multiply the fused G probabilities by
    C0-IE's S probabilities. This does not use C0-I's conditional `G|S` output.
-7. Aggregate equivalent `(G,S)` classes by canonical numerator `G*S`.
+8. Aggregate equivalent `(G,S)` classes by canonical numerator `G*S`.
+
+The historical Experiment 16 scoring pipeline combines C0-I features/posteriors
+from A5 with C1 ACF inputs from the frozen A0 checkpoint. For each A0 candidate,
+it retains the beat when `p(DB)+p(B) >= 0.5` and uses
+`p(DB)/(p(DB)+p(B))`; it does not deduplicate close candidates. ACFs at
+beat-index lags 2, 3, and 4 are normalized and softmaxed at temperature 1. A5
+remains the model for returned beat, downbeat, and subdivision predictions.
+Reproducing the published G/S scores therefore requires both acoustic
+checkpoints; using A5 alone for ACF is a different inference configuration.
 
 The joint distribution is ordered as `((2,2),(3,2),(4,2),(2,3),(3,3),(4,3))`.
 The canonical numerator classes are `(4,6,8,9,12)`, where numerator 6 receives
@@ -49,6 +61,8 @@ SHA-256 values were verified:
 
 | Fold | Component | Original location | SHA-256 |
 | --- | --- | --- | --- |
+| 0 | A0 event/ACF source, update 500 | `validation/joint_metrical_segmentation/checkpoints/fold0_A0_step0500.pt` | `6487e7d8589c0b7c97ba9c76fe4bb9b64822398858ee31dd6bc666b8d2a1f749` |
+| 5 | A0 event/ACF source, update 500 | `validation/joint_metrical_segmentation/checkpoints/fold5_A0_step0500.pt` | `926f26c0ca55e1c7ee5cc0468996586c1e878c14977562f58026cd611842dc41` |
 | 0 | A5 acoustic, update 500 | `validation/joint_metrical_segmentation/external_supervision_training/checkpoints/fold0_A5_step0500.pt` | `2d58789d5a66aa952bce5994849b6a15f20a9e50339c8d6cb631910811a747eb` |
 | 5 | A5 acoustic, update 500 | `validation/joint_metrical_segmentation/external_supervision_training/checkpoints/fold5_A5_step0500.pt` | `322565572f208a7d20e644608b2c14be7a65cf780f9b5f1736d486809d2daae1` |
 | 0 | C0-I, update 1000 | `validation/joint_metrical_segmentation/beat_synchronous_meter/checkpoints/fold0_C0-I_step1000.pt` | `a8770f89b5aa9dfb03db20b23c99390b9346d2e9f13180accf8437f9aae2722c` |
@@ -65,8 +79,9 @@ in the historical worktree:
 | 0 | `runs/count_joint_fold0/checkpoints/last.ckpt` | `c58fbb55f53b0433269fb9192d2442be54e074fef73c95633a1f1ee887eabf96` |
 | 5 | `runs/count_joint_fold5/checkpoints/last.ckpt` | `74fda27e4cacd8e30b85868d4eaecd497d1fb5195a4ac5930786435c8013b9b0` |
 
-The original A5 checkpoints strict-load into `MeasureThisTracker`: all 206
-model parameters/buffers matched on each fold. The C0 readouts strict-load into
+The original A0 and A5 checkpoints strict-load into `MeasureThisTracker`; the
+selected implementation loads the fold-matched A0 model only for its C1 ACF
+evidence and returns events from A5. The C0 readouts strict-load into
 `MetricalReadout` with their original 512-to-6 projection.
 
 The A3 run configuration records identity candidate placement with 1,500 slots
@@ -106,6 +121,12 @@ were produced by the archived scripts and exact inputs below:
   `0.1`; the saved per-fold count coefficients are `4208.4468` (fold 0) and
   `704.8692` (fold 5). The weighted metrical loss used the fold-specific
   train-derived class weights and normalization recorded by the original run.
+- A0 step-500 grouping checkpoint: the A3+count-only control from archived
+  Experiment 2, using the four-class alignment plus beat-synchronous count
+  objective without metrical loss. Its archived config records AdamW `1e-4`,
+  weight decay `0.01`, batch 8, 1,500-frame windows, 100 warmup updates, and a
+  2,000-update cosine horizon. This separate control checkpoint is required
+  because Experiment 16 calculated its selected ACF from A0 DB/B predictions.
 - C0-I and C0-IE: frozen A5 features, a linear `512 -> 6` readout, 1,000
   updates, AdamW at `1e-4`, weight decay `0.01`, 100 warmup steps then cosine
   decay. C0-I used internal verified metrical regions. C0-IE added the selected
@@ -150,8 +171,10 @@ inference and were not run during this reconstruction.
 
 The project environment was `/home/sogang/mnt/db_1/anaconda3/envs/alignbeat`
 (PyTorch 2.7.1+cu118). The machine exposed four RTX A6000 GPUs and CUDA was
-available. Short parity inference used GPU 0; unrelated processes on GPUs 1 and
-3 were left untouched.
+available. The full development pass used the otherwise idle host GPU 2
+(`CUDA_VISIBLE_DEVICES=2`, process-visible `cuda:0`); unrelated jobs on GPUs 1
+and 3 were left untouched. No training or test/independent-confirmation data
+access occurred.
 
 ### Historical acoustic forward parity
 
@@ -169,36 +192,84 @@ This is an architecture/checkpoint forward parity check on a deterministic
 synthetic spectrogram input. It is not a replacement for real-recording
 end-to-end parity.
 
-### Frozen C0 outputs and Experiment 16 score
+### Full development inference and Experiment 16 score
 
-`tools/verify_cached_readout.py` recalculates the C0-I and C0-IE G marginals
-from the preserved A5 feature caches on all 741 fold-0/5 cache records. The
-maximum absolute difference against the stored per-recording references, which
-are rounded to six decimal places, was `5.96e-7` for each head on each fold.
+`tools/verify_development_panel.py` re-runs the selected checkpoints over all
+571 fold-0 and 573 fold-5 development recordings using 1,500-frame windows,
+150-frame ownership borders, batches of eight windows, and CUDA FP16
+autocast. Beat/downbeat evaluation trims five seconds from both ends and uses
+the historical 70 ms one-to-one matching tolerance. The matched beat and
+downbeat TP/FP/FN totals were:
+
+| Fold | Events | TP | FP | FN | F1 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0 | Beat | 126,710 | 12,402 | 19,911 | 0.88691 |
+| 5 | Beat | 121,774 | 18,954 | 19,944 | 0.86228 |
+| 0 | Downbeat | 31,230 | 8,018 | 7,080 | 0.80533 |
+| 5 | Downbeat | 29,220 | 9,397 | 11,805 | 0.73378 |
+
+All beat TP/FP/FN vectors match the historical report for 1,144/1,144
+recordings. Downbeat vectors match for all 941 recordings with annotated
+downbeats. Candidate counts agree on all recordings; the 1,143 non-empty
+candidate-time sequences differ from the saved five-decimal times by at most
+`5 µs` (the remaining recording has an empty sequence). Pooled beat F1 is
+`0.87467`; pooled downbeat F1 is `0.76908`.
+
+The archive has verified subdivision-event labels for only 30 development
+recordings (6 in fold 0, 24 in fold 5). On this restricted subset, using the
+same 70 ms tolerance, subdivision TP/FP/FN are `12,067/10,024/12,722`
+(precision `0.5462`, recall `0.4868`, F1 `0.5148`). These counts match the
+historical report on all 30 labeled recordings. This is a limited annotation
+subset, not an all-recording SD estimate.
+
+The selected G/S readouts use A5 frame features and the selected ACF uses A0
+conditional DB/B evidence. On the 738 verified constant-meter recordings,
+recomputed C0-I G probabilities differ from cached references by at most
+`2.98e-6`, and recomputed C1 ACF probabilities by at most `5.15e-7`. The
+recomputed C0-IE S probabilities differ from A5 feature-cache outputs by at
+most `7.16e-7` (fold 0) and `4.77e-7` (fold 5). The resulting `(G,S)` predictions
+match the Experiment 16 cache on all 738 records.
+The metrics are:
+
+| Measure | Fold 0 | Fold 5 | Pooled |
+| --- | ---: | ---: | ---: |
+| Verified recordings | 370 | 368 | 738 |
+| G accuracy | 0.96757 | 0.92935 | 0.94851 |
+| G balanced accuracy | — | — | 0.83395 |
+| S accuracy | 0.99730 | 0.96739 | 0.98238 |
+| S balanced accuracy | — | — | 0.96664 |
+| Joint `(G,S)` accuracy | 0.96757 | 0.92663 | 0.94715 |
+| Canonical numerator accuracy | 0.95676 | 0.95924 | 0.95799 |
+
+Composition-macro joint accuracy is `0.96607` across 658 compositions. G recall
+is `0.7895/0.7313/0.9810` for G2/G3/G4. Joint-class recalls are `(2,2)=0.6667`,
+`(3,2)=0.7313`, `(4,2)=0.9857`, `(2,3)=0.8824`, `(3,3)` unavailable (zero
+support), and `(4,3)=0.0` (3 recordings). Numerator 6 receives probability
+mass from both `(3,2)` and `(2,3)`; numerator accuracy is computed after
+aggregating that mass, not by multiplying marginal argmax predictions.
 
 `tools/reproduce_experiment16.py /path/to/measure-this-research-checkout`
-reconstructs the selected phase-E fusion on the same verified constant-meter
-population. Results:
+rebuilds the selected fusion metrics from the preserved feature cache. The
+full-recording verification can be repeated with:
 
-| Measure | Result |
-| --- | ---: |
-| Joint `(G,S)` accuracy | `0.94715` (738 recordings; reported as `0.9472`) |
-| G accuracy | `0.94851` |
-| Canonical numerator accuracy | `0.95799` |
-| Composition-macro joint accuracy | `0.96607` (658 compositions) |
+```sh
+PYTHONPATH=. CUDA_VISIBLE_DEVICES=2 python tools/verify_development_panel.py \
+  --reference-root /path/to/measure-this/validation/joint_metrical_segmentation/external_supervision_training/predictions \
+  --metrical-reference /path/to/measure-this/validation/joint_metrical_segmentation/experiment_16/predictions/per_recording_phase_c_d.jsonl \
+  --verified-region-root /path/to/measure-this/validation/complete_verified_regions \
+  --checkpoint-root /path/to/measure-this/validation/joint_metrical_segmentation \
+  --device cuda:0 --output /tmp/measure-this-development-panel.json
+```
 
-Joint class recalls: `(2,2)=0.6667`, `(3,2)=0.7313`, `(4,2)=0.9857`,
-`(2,3)=0.8824`, `(3,3)` unavailable (zero support), and `(4,3)=0.0` (3
-recordings). The joint score is not the numerator score.
+`--only-sd-targets` runs the small subset with verified subdivision labels.
+The primary report JSON was kept outside the repository at
+`/tmp/measure-this-development-panel-verified.json`; it contains per-recording
+comparisons and probability differences, not model outputs or checkpoints.
 
-### Verification still required before publishing
+### Regression tests and publication gate
 
-The configured Beat This spectrogram directory currently contains no
-spectrogram archives. The saved feature caches include frame features and
-selected posterior summaries but do not include the raw validation
-spectrograms or all event logits. Consequently, this reconstruction could not
-rerun the historical 738 recordings through the entire acoustic and stitching
-pipeline or compare real-recording event metrics (beat/downbeat and SD F1).
-Those checks are required before replacing the destination repository's public
-`main`; no replacement push should occur until the original inputs are restored
-and the end-to-end parity panel passes.
+All inherited and added tests passed: `91 passed` in the project environment,
+including both audio integration tests and the compiled-head test. The original
+Measure This `main` and `research-archive` were both verified at
+`057103dd0b891bdea5564e96eb6e3c8f6913b4c6` before publication. The source
+AlignBeat history remains unchanged at `d2df394b1ed5e637fdd1d95c4dbb21cf69d49dc7`.

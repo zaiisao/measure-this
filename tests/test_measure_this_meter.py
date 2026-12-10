@@ -2,6 +2,7 @@ import numpy as np
 import torch
 
 from alignbeat.inference.meter import acf_grouping_probabilities, pulse_sequence
+from alignbeat.inference.decode import decode_four_class_greedy
 from alignbeat.model.meter import (
     canonical_numerator_probabilities,
     fuse_g_probabilities,
@@ -30,15 +31,28 @@ def test_acf_is_uniform_when_sequence_has_no_information():
     assert np.allclose(acf_grouping_probabilities(np.arange(5)), np.full(3, 1 / 3))
 
 
-def test_pulse_sequence_uses_conditional_db_probability_and_merges_nearby():
+def test_pulse_sequence_uses_conditional_db_probability_for_every_candidate():
     probs = torch.tensor([
         [0.45, 0.05, 0.10, 0.40],
         [0.10, 0.45, 0.10, 0.35],
         [0.20, 0.30, 0.10, 0.40],
     ]).log()
     frames, d = pulse_sequence(probs, torch.tensor([10.2, 11.1, 30.0]), 50)
-    assert frames.tolist() == [10, 30]
-    assert np.allclose(d, [0.5 * (0.9 + 0.1 / 0.55), 0.4])
+    assert np.allclose(frames, [10.2, 11.1, 30.0])
+    assert np.allclose(d, [0.9, 0.1 / 0.55, 0.4])
+
+
+def test_four_class_greedy_decode_uses_half_open_end_and_double_precision():
+    probs = torch.tensor([
+        [0.25, 0.25, 0.50, 0.00],
+        [0.10, 0.40, 0.10, 0.40],
+    ], dtype=torch.float64)
+    classes, beats, downbeats, subdivisions = decode_four_class_greedy(
+        probs.log(), torch.tensor([10.0, 50.0]), valid_frames=50)
+    assert classes.tolist() == [0]
+    assert beats.tolist() == [10.0]
+    assert downbeats.tolist() == [10.0]
+    assert subdivisions.tolist() == [10.0]
 
 
 def test_partial_meter_loss_is_zero_for_unknown_frames_and_masks_padding():

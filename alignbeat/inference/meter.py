@@ -18,7 +18,7 @@ from alignbeat.model.meter import (
 
 def pulse_sequence(class_logits: torch.Tensor, candidate_frames: torch.Tensor,
                    valid_frames: int, threshold: float = 0.5):
-    """Extract sorted beat candidates and conditional DB/B probabilities."""
+    """Extract every valid beat candidate and its conditional DB/B probability."""
     probabilities = class_logits.float().softmax(dim=-1).detach().cpu().numpy()
     frames = candidate_frames.float().detach().cpu().numpy()
     keep = ((probabilities[:, 0] + probabilities[:, 1]) >= threshold)
@@ -29,18 +29,8 @@ def pulse_sequence(class_logits: torch.Tensor, candidate_frames: torch.Tensor,
     order = np.argsort(frames[keep], kind="mergesort")
     times = frames[keep][order]
     probs = probabilities[keep][order]
-    dedup_frames: list[int] = []
-    downbeat_probs: list[float] = []
-    for frame, prob in zip(times, probs):
-        index = int(np.clip(round(float(frame)), 0, max(valid_frames - 1, 0)))
-        conditional = float(prob[0]) / max(float(prob[0] + prob[1]), 1e-12)
-        if dedup_frames and index - dedup_frames[-1] < 2:
-            downbeat_probs[-1] = 0.5 * (downbeat_probs[-1] + conditional)
-        else:
-            dedup_frames.append(index)
-            downbeat_probs.append(conditional)
-    return np.asarray(dedup_frames, dtype=np.int64), np.asarray(downbeat_probs,
-                                                               dtype=np.float32)
+    conditional = probs[:, 0] / np.maximum(probs[:, 0] + probs[:, 1], 1e-12)
+    return times, conditional.astype(np.float32)
 
 
 def acf_grouping_probabilities(downbeat_probabilities: np.ndarray,

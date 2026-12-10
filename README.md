@@ -14,13 +14,17 @@ events remain marginalized instead of being assigned invented labels. A small
 beat-synchronous head estimates whether beat intervals contain two or three
 subdivisions.
 
-The selected metrical readout is a separate linear 512-to-6 map over frame
+The selected metrical readout is a separate linear 512-to-6 map over A5 frame
 features. Its six classes are `(G,S) = (2,2), (3,2), (4,2), (2,3), (3,3),
 (4,3)`. The selected G distribution combines the internal readout with
 beat-index autocorrelation; the S distribution comes from the internal-plus-
-external readout. Their product is an unconditional-G approximation, not a
-jointly normalized conditional meter model. Canonical numerator probabilities
-aggregate equivalent `G*S` classes. A numerator is not a written time signature.
+external readout. To reproduce Experiment 16, autocorrelation uses conditional
+DB/B evidence from a separate frozen A0 acoustic checkpoint, while A5 supplies
+the public beat/downbeat/subdivision outputs and the features for both metrical
+readouts. The two acoustic checkpoints share the same architecture. Their
+probability product is an unconditional-G approximation, not a jointly
+normalized conditional meter model. Canonical numerator probabilities aggregate
+equivalent `G*S` classes. A numerator is not a written time signature.
 
 This model estimates a constant rhythmic grouping for a recording. Time-varying
 meter tracking, denominators, asymmetric meters, and exact written time
@@ -42,7 +46,8 @@ available unchanged through their existing modules.
 
 ## Inference
 
-Checkpoints are distributed as documented bundles outside Git. See
+Checkpoints are distributed as documented bundles outside Git. The selected
+bundle includes A5 and A0 acoustic checkpoints plus the two C0 readouts. See
 [`docs/model-provenance.md`](docs/model-provenance.md) for their locations,
 checksums, and conversion details.
 

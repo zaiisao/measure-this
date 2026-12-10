@@ -227,6 +227,29 @@ def decode(class_logits, times, meter_prior=None, tau=0.5, read_out="per_event",
     return classes, event_times, event_mass[index]
 
 
+def decode_four_class_greedy(class_logits, times, valid_frames, tau=0.5,
+                             subdivision_tau=0.5):
+    """Historical greedy DB/B and SD decisions for `[DB, B, SD, BG]` logits.
+
+    Softmax is evaluated in float64, matching the saved full-recording evaluator.
+    The event interval is half-open so a candidate exactly at the recording end is
+    excluded.
+    """
+    if class_logits.ndim != 2 or class_logits.shape[-1] != 4:
+        raise ValueError("expected [candidates, 4] logits ordered DB/B/SD/BG")
+    if class_logits.shape[0] != times.shape[0]:
+        raise ValueError("class_logits and times must have the same candidate count")
+    probabilities = torch.softmax(class_logits.double(), dim=-1)
+    event_mask = ((probabilities[:, 0] + probabilities[:, 1]) >= tau)
+    event_mask &= (times >= 0) & (times < valid_frames)
+    event_times = times[event_mask]
+    event_probabilities = probabilities[event_mask]
+    classes = (event_probabilities[:, 0] < event_probabilities[:, 1]).long()
+    subdivision_mask = (probabilities[:, 2] >= subdivision_tau)
+    subdivision_mask &= (times >= 0) & (times < valid_frames)
+    return classes, event_times, event_times[classes == 0], times[subdivision_mask]
+
+
 def _duration_classes(p, event_times, meter_prior, eps, max_advance, period_window):
     """The duration read-out: bar position over the whole piece, advancing by the beats
     the elapsed time accounts for. See decode()."""
