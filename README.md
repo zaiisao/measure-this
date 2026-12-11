@@ -117,9 +117,8 @@ Training uses three sequential stages via [`launch_scripts/train_measure_this.py
      --output-dir /path/to/runs/readout_fold0 --fold 0 --steps 1000
    ```
 
-Resulting checkpoints (`fold{0,5}_A5_step0500.pt`, `fold{0,5}_A0_step0500.pt`, `fold{0,5}_C0-I_step1000.pt`, `fold{0,5}_C0-IE_step1000.pt`) load directly via `MeasureThisPredictor(...)` or `MeasureThisPredictor.from_fold(...)`. Historical provenance, SHA-256 values, and commands are recorded in [`docs/model-provenance.md`](docs/model-provenance.md). Annotation curation and historical experiment scripts remain in the
-[`research-archive` branch](https://github.com/zaiisao/measure-this/tree/research-archive)
-and are intentionally not part of the primary package.
+Resulting checkpoints (`fold{0,5}_A5_step0500.pt`, `fold{0,5}_A0_step0500.pt`, `fold{0,5}_C0-I_step1000.pt`, `fold{0,5}_C0-IE_step1000.pt`) load directly via `MeasureThisPredictor(...)` or `MeasureThisPredictor.from_fold(...)`. The current two-acoustic-checkpoint architecture (`A5` + `A0`) is the retained experimental baseline, not necessarily the final research architecture. The clean training pipeline implements the retained scientific methodology; exact reproduction of historical optimization trajectories is not claimed or required, and the final model will be trained anew after dataset curation. Historical provenance, SHA-256 values, and commands are recorded in [`docs/model-provenance.md`](docs/model-provenance.md). Former remote `main` history is preserved in the
+[`research-archive` branch](https://github.com/zaiisao/measure-this/tree/research-archive), while recent local experiment and training scripts reside in persistent local research backups rather than in the remote `research-archive` branch.
 
 Run the inherited AlignBeat evaluation commands from the repository root:
 

@@ -91,15 +91,12 @@ def load_beat_this_encoder(pl_model: PLMeasureThis, checkpoint_path: Path, fold:
     if checkpoint_path.name != expected_name:
         raise ValueError(f"expected fold-matched Beat This checkpoint {expected_name}")
     own = pl_model.state_dict()
-    transfer = {
-        k: v
-        for k, v in src.items()
-        if (k.startswith("model.frontend") or k.startswith("model.transformer_blocks"))
-        and k in own
-        and own[k].shape == v.shape
+    encoder_keys = {
+        key
+        for key in own
+        if key.startswith(("model.frontend.", "model.transformer_blocks."))
     }
-    if not transfer:
-        raise ValueError(f"no matching encoder tensors found in {checkpoint_path}")
+    transfer = {key: src[key] for key in encoder_keys}
     pl_model.load_state_dict(transfer, strict=False)
 
 
@@ -108,9 +105,10 @@ def load_tracker_from_checkpoint(checkpoint_path: Path, device: torch.device) ->
     state = blob.get("model_state_dict", blob.get("state_dict"))
     if state is None:
         raise KeyError(f"checkpoint {checkpoint_path} has neither model_state_dict nor state_dict")
-    alpha = float(
-        blob.get("subdivision_count_alpha", state.get("subdivision_count_alpha", 0.0))
-    )
+    if "subdivision_count_alpha" in blob:
+        alpha = float(blob["subdivision_count_alpha"])
+    else:
+        alpha = float(state["subdivision_count_alpha"])
     if any(k.startswith("model.") for k in state):
         state = {k.removeprefix("model."): v for k, v in state.items() if k.startswith("model.")}
     model = MeasureThisTracker().to(device)

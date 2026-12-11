@@ -15,7 +15,9 @@ history into the implementation branch.
 
 The destination repository's original `main` was
 `057103dd0b891bdea5564e96eb6e3c8f6913b4c6`. The remote `research-archive`
-branch was created at and verified against that exact commit. The existing
+branch was created at and verified against that exact commit (it does not contain
+recent local experiment and training scripts, which are preserved in persistent
+local research backups under `/disk3/jaehoon/measure_this_backups/`). The existing
 research checkout, its dirty files, local branches, and tags have been left in
 place. The historical four-class AlignBeat worktree is at
 `/disk3/jaehoon/measure-this-historical-four-class-alignbeat/experiments/alignbeat_four_class_subdivision/AlignBeat`;
@@ -111,12 +113,19 @@ architecture and readout path.
 No training was performed for this reconstruction. The selected checkpoints
 were produced by the archived scripts and exact inputs below:
 
-- A3+count initialization: 20 epochs, four-class ordered subset alignment,
-  1,500-frame windows at 50 Hz, 8 excerpts per batch, two candidate-attention
-  layers on top of the six-layer, 512-dimensional Beat This! encoder. The historical
-  run used AdamW at `3e-4`, weight decay `0.01`, and 1,000 warmup steps; no
-  tempo, pitch, or mask augmentation. It added the five-position beat-synchronous
-  count head with class- and composition-balanced count loss.
+- A3+count initialization: configured for 20 epochs, four-class ordered subset
+  alignment, 1,500-frame windows at 50 Hz, 8 excerpts per batch, two
+  candidate-attention layers on top of the six-layer, 512-dimensional Beat This!
+  encoder. The selected historical `last.ckpt` checkpoints were saved at epoch
+  15, global step 7,968 (fold 0) and epoch 16, global step 8,449 (fold 5). The
+  historical run used AdamW at `3e-4`, weight decay `0.01`, and 1,000 warmup
+  steps; no tempo, pitch, or mask augmentation. It added the five-position
+  beat-synchronous count head with class- and composition-balanced count loss.
+  The clean training pipeline (`launch_scripts/train_measure_this.py`) implements
+  this retained scientific methodology without claiming exact replay of historical
+  optimization trajectories; the final model will be trained anew after dataset
+  curation, and the two-acoustic-checkpoint architecture remains the retained
+  experimental baseline rather than necessarily the final research architecture.
 - A5 update-500 continuation: 500 updates from each fold's A3+count checkpoint,
   AdamW at `1e-4`, weight decay `0.01`, 100 warmup steps and the recorded
   2,000-step cosine horizon. It included internal partial six-class metrical
