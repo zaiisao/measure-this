@@ -12,7 +12,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from alignbeat.model.meter import MetricalReadout, marginalize_gs
+from alignbeat.model.meter import (
+    MetricalReadout,
+    canonical_numerator,
+    canonical_numerator_probabilities,
+    marginalize_gs,
+)
 
 
 def main():
@@ -70,10 +75,11 @@ def main():
         correct = pred_pair == (true_g, true_s)
         joint_correct.append(correct)
         g_correct.append(int(g.argmax()) + 2 == true_g)
-        true_num = true_g * true_s
-        nums = sorted({a * b for a, b in gs})
-        pred_num = nums[int(np.asarray([sum(joint[i] for i, (a, b) in enumerate(gs)
-                                       if a * b == n) for n in nums]).argmax())]
+        true_num = canonical_numerator(true_g, true_s)
+        p_num, numerators = canonical_numerator_probabilities(
+            torch.as_tensor(joint)
+        )
+        pred_num = numerators[int(p_num.argmax())]
         num_correct.append(pred_num == true_num)
         comp = ref["composition_id"]
         composition.setdefault(comp, []).append(correct)

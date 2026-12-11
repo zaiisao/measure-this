@@ -13,6 +13,7 @@ import numpy as np
 import torch
 
 from alignbeat.inference.measure_this import MeasureThisPredictor
+from alignbeat.model.meter import canonical_numerator
 from beat_this.dataset.dataset import BeatDataModule
 
 
@@ -177,7 +178,8 @@ def run_fold(args, fold):
             fold_totals["s_correct"] += int(pred_s == true_s)
             fold_totals["joint_correct"] += int((pred_g, pred_s) == (true_g, true_s))
             fold_totals["numerator_correct"] += int(
-                predicted_numerator == true_g * true_s)
+                predicted_numerator == canonical_numerator(true_g, true_s)
+            )
             composition = meter_ref["composition_id"]
             per_recording[-1]["composition_id"] = composition
             per_recording[-1]["verified_GS_correct"] = (pred_g, pred_s) == (true_g, true_s)

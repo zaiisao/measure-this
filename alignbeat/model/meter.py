@@ -6,8 +6,18 @@ import torch
 from torch import nn
 
 
-GS_CLASSES = ((2, 2), (3, 2), (4, 2), (2, 3), (3, 3), (4, 3))
-CANONICAL_NUMERATORS = (4, 6, 8, 6, 9, 12)
+GS_CLASSES = (
+    (2, 2), (3, 2), (4, 2),
+    (2, 3), (3, 3), (4, 3),
+)
+CANONICAL_NUMERATORS = (2, 3, 4, 6, 9, 12)
+
+
+def canonical_numerator(g: int, s: int) -> int:
+    """Return the conventional numerator for supported simple/compound meter."""
+    if (g, s) not in GS_CLASSES:
+        raise ValueError(f"Unsupported metrical structure: G={g}, S={s}")
+    return g if s == 2 else 3 * g
 
 
 class MetricalReadout(nn.Module):
@@ -52,17 +62,13 @@ def joint_gs_probabilities(g_probabilities: torch.Tensor,
                       s_probabilities[..., 1:2] * g_probabilities), dim=-1)
 
 
-def canonical_numerator_probabilities(joint_probabilities: torch.Tensor) -> tuple[torch.Tensor, tuple[int, ...]]:
-    """Aggregate equivalent G/S pairs to the canonical numerator G*S.
-
-    This estimates a numerator class only; it does not identify a written
-    denominator or an exact time signature.
+def canonical_numerator_probabilities(
+    joint_probabilities: torch.Tensor,
+) -> tuple[torch.Tensor, tuple[int, ...]]:
+    """Map joint G/S probabilities to conventional numerator classes.
+    This mapping does not recover the written denominator and is restricted
+    to the six supported simple and compound metrical structures.
     """
     if joint_probabilities.shape[-1] != len(GS_CLASSES):
         raise ValueError("expected six joint G/S probabilities")
-    numerators = tuple(sorted(set(CANONICAL_NUMERATORS)))
-    columns = [sum(joint_probabilities[..., i]
-                   for i, value in enumerate(CANONICAL_NUMERATORS)
-                   if value == numerator)
-               for numerator in numerators]
-    return torch.stack(columns, dim=-1), numerators
+    return joint_probabilities, CANONICAL_NUMERATORS

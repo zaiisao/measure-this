@@ -4,6 +4,9 @@ import torch
 from alignbeat.inference.meter import acf_grouping_probabilities, pulse_sequence
 from alignbeat.inference.decode import decode_four_class_greedy
 from alignbeat.model.meter import (
+    GS_CLASSES,
+    CANONICAL_NUMERATORS,
+    canonical_numerator,
     canonical_numerator_probabilities,
     fuse_g_probabilities,
     joint_gs_probabilities,
@@ -21,9 +24,36 @@ def test_gs_marginals_fusion_and_canonical_numerator():
     assert torch.allclose(fused, torch.tensor([0.50, 7 / 30, 8 / 30]), atol=1e-6)
     q6 = joint_gs_probabilities(fused, s)
     numbers, classes = canonical_numerator_probabilities(q6)
-    assert classes == (4, 6, 8, 9, 12)
+    assert classes == (2, 3, 4, 6, 9, 12)
+    assert torch.equal(numbers, q6)
     assert torch.allclose(numbers.sum(), torch.tensor(1.0))
-    assert torch.allclose(numbers[1], q6[1] + q6[3])
+
+
+def test_canonical_numerator_mapping():
+    for gs, expected in zip(
+        GS_CLASSES, CANONICAL_NUMERATORS
+    ):
+        assert canonical_numerator(*gs) == expected
+
+
+def test_numerator_preserves_distinct_meter_classes():
+    p6 = torch.eye(6)
+    probabilities, classes = canonical_numerator_probabilities(p6)
+    assert classes == (2, 3, 4, 6, 9, 12)
+    assert torch.equal(probabilities, p6)
+    decoded = [
+        classes[int(row.argmax())]
+        for row in probabilities
+    ]
+    assert decoded == [2, 3, 4, 6, 9, 12]
+
+
+def test_canonical_numerator_rejects_unsupported_meter():
+    import pytest
+    with pytest.raises(ValueError):
+        canonical_numerator(5, 2)
+    with pytest.raises(ValueError):
+        canonical_numerator(4, 4)
 
 
 def test_acf_is_uniform_when_sequence_has_no_information():
