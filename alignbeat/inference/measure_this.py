@@ -78,8 +78,12 @@ class MeasureThisPredictor:
         model = MeasureThisTracker().to(self.device)
         acoustic = torch.load(path, map_location="cpu", weights_only=True)
         state = acoustic["model_state_dict"]
-        state = {key.removeprefix("model."): value for key, value in state.items()
-                 if key.startswith("model.")}
+        if any(key.startswith("model.") for key in state):
+            state = {
+                key.removeprefix("model."): value
+                for key, value in state.items()
+                if key.startswith("model.")
+            }
         model.load_state_dict(state, strict=True)
         return model.eval()
 

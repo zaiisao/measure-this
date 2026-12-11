@@ -18,7 +18,7 @@ from alignbeat.training.four_class_criterion import FourClassSubsetCriterion
 
 def subset_loss(criterion: SubsetCriterion, batch, model_prediction, fps):
     if isinstance(criterion, FourClassSubsetCriterion):
-        losses, _stats = criterion(
+        losses, _assignments = criterion(
             model_prediction["class_logits"].float(),
             model_prediction["t_hat"].float(), four_class_targets(batch, fps))
         return losses

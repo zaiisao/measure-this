@@ -81,14 +81,43 @@ denominators and time-varying meter tracking remain unsupported/unvalidated.
 
 ## Training and evaluation
 
-The selected acoustic checkpoint was initialized from the fold-matched A3+count
-checkpoint and continued with the frozen historical training recipe: four-class
-partial-label alignment, class- and composition-balanced count loss, and partial
-metrical supervision. The C0 readouts were then trained on frozen A5 features
-with partial six-class labels. The exact selected commands, configurations,
-initialization checkpoints, and annotation provenance are summarized in
-[`docs/model-provenance.md`](docs/model-provenance.md). Annotation curation and
-historical experiment scripts remain in the
+Training uses three sequential stages via [`launch_scripts/train_measure_this.py`](launch_scripts/train_measure_this.py):
+
+1. **Stage 1 (`acoustic`, A3+count):** Initializes only `frontend` and `transformer_blocks` from the fold-matched Beat This! checkpoint (`beat_this-fold{0,5}.ckpt`), calibrates `subdivision_count_alpha` once on the first count-supervised batch (`0.1 * ||g_event|| / ||g_count||`), and trains for 20 epochs in `16-mixed` precision with `AdamW(lr=3e-4, weight_decay=0.01 on >=2D params)` and 1,000-step linear warmup + cosine decay using alignment event loss + `count_alpha * count_loss`:
+   ```sh
+   python launch_scripts/train_measure_this.py acoustic \
+     --data-dir /path/to/beat_this/data \
+     --sd-label-root /path/to/subdivision_label_construction \
+     --expanded-s1-manifest /path/to/eligible_s1_regions.csv \
+     --init-encoder-from /path/to/beat_this-fold0.ckpt \
+     --output-dir /path/to/runs/a3_fold0 --fold 0
+   ```
+2. **Stage 2 (`continuation`, A0 and A5):** Initializes independently from Stage 1 `last.ckpt` and trains all acoustic parameters for 500 updates in FP32 with `AdamW(lr=1e-4, weight_decay=0.01 on all params)` and a 2,000-update cosine schedule (100-step warmup, 1,900-step decay to `1e-5`). `--objective event-count` produces **A0**; `--objective event-count-meter` adds a `MetricalReadout` supervised by the v2 expanded metrical manifest (`g_weights`, `c_a` from `sampler_and_loss_audit.json`) to produce **A5**:
+   ```sh
+   python launch_scripts/train_measure_this.py continuation \
+     --data-dir /path/to/beat_this/data \
+     --sd-label-root /path/to/subdivision_label_construction \
+     --expanded-s1-manifest /path/to/eligible_s1_regions.csv \
+     --init-checkpoint /path/to/runs/a3_fold0/checkpoints/last.ckpt \
+     --objective event-count-meter \
+     --expanded-metrical-manifest /path/to/expanded_metrical_supervision_v2.csv \
+     --audit-json /path/to/sampler_and_loss_audit.json \
+     --output-dir /path/to/runs/cont_fold0 --fold 0 --steps 500
+   ```
+3. **Stage 3 (`readout`, C0-I and C0-IE):** Freezes the A5 update-500 backbone (`eval()`, `torch.autocast("cuda", dtype=torch.float16)` feature extraction) and trains two identical-init `MetricalReadout` heads in FP32 for 1,000 updates (`AdamW(lr=1e-4, weight_decay=0.01)`, 1,000-step cosine schedule) using probability-space `normalized_meter_loss` over v3 internal (`C0-I`) and v3 internal + scheduled external (`C0-IE`) supervision:
+   ```sh
+   python launch_scripts/train_measure_this.py readout \
+     --data-dir /path/to/beat_this/data \
+     --sd-label-root /path/to/subdivision_label_construction \
+     --expanded-s1-manifest /path/to/eligible_s1_regions.csv \
+     --a5-checkpoint /path/to/runs/cont_fold0/fold0_A5_step0500.pt \
+     --expanded-metrical-manifest /path/to/expanded_metrical_supervision_v3.csv \
+     --external-metrical-manifest /path/to/external_metrical_supervision_v3.csv \
+     --schedule-json /path/to/schedule_fold0_seed0.json \
+     --output-dir /path/to/runs/readout_fold0 --fold 0 --steps 1000
+   ```
+
+Resulting checkpoints (`fold{0,5}_A5_step0500.pt`, `fold{0,5}_A0_step0500.pt`, `fold{0,5}_C0-I_step1000.pt`, `fold{0,5}_C0-IE_step1000.pt`) load directly via `MeasureThisPredictor(...)` or `MeasureThisPredictor.from_fold(...)`. Historical provenance, SHA-256 values, and commands are recorded in [`docs/model-provenance.md`](docs/model-provenance.md). Annotation curation and historical experiment scripts remain in the
 [`research-archive` branch](https://github.com/zaiisao/measure-this/tree/research-archive)
 and are intentionally not part of the primary package.
 

@@ -70,7 +70,7 @@ class CompositionBalancedSampler(Sampler):
 
 FOUR_CLASS_NAMES = ("DB", "B", "SD", "BG")
 SD, BG = 2, 3
-DEFAULT_SD_LABEL_ROOT = Path(__file__).resolve().parents[5] / "subdivision_label_construction"
+DEFAULT_SD_LABEL_ROOT = Path(__file__).resolve().parents[2] / "subdivision_label_construction"
 
 
 class AlignBeatDataset(BeatTrackingDataset):

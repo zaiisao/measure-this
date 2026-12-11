@@ -88,8 +88,7 @@ class FourClassSubsetCriterion(nn.Module):
     def forward(self, class_logits: torch.Tensor, t_hat: torch.Tensor, targets: list[dict]):
         log_probs = F.log_softmax(class_logits.float(), dim=-1)
         zero = class_logits.float().sum() * 0.0
-        class_terms, time_terms, unmatched_terms = [], [], []
-        residuals, assignments, candidate_counts = [], [], []
+        class_terms, time_terms, unmatched_terms, assignments = [], [], [], []
 
         for b, target in enumerate(targets):
             times = target["times"].to(device=class_logits.device, dtype=torch.float32)
@@ -126,7 +125,6 @@ class FourClassSubsetCriterion(nn.Module):
                 class_terms.append(-matched_mass.sum())
                 residual = (times - t_hat[b, sigma].float()).abs()
                 time_terms.append(residual.sum() / self.laplace_b)
-                residuals.append(residual.detach())
                 matched = torch.zeros(n, dtype=torch.bool, device=lp.device)
                 matched[sigma] = True
                 assignments.append(sigma_np)
@@ -139,7 +137,6 @@ class FourClassSubsetCriterion(nn.Module):
             if unmatched.any():
                 candidate_mass = _log_mass(lp, unmatched_masks)
                 unmatched_terms.append(-self.gamma * candidate_mass[unmatched].sum())
-            candidate_counts.append(int(supervised.sum()))
 
         cls = torch.stack(class_terms).sum() if class_terms else zero
         time = torch.stack(time_terms).sum() if time_terms else zero
@@ -150,10 +147,4 @@ class FourClassSubsetCriterion(nn.Module):
             "unmatched": unmatched,
             "total": cls + time + unmatched,
         }
-        stats = {
-            "num_targets": sum(len(a) for a in assignments),
-            "num_supervised_candidates": sum(candidate_counts),
-            "mean_residual": float(torch.cat(residuals).mean()) if residuals else float("nan"),
-            "assignments": assignments,
-        }
-        return losses, stats
+        return losses, assignments
