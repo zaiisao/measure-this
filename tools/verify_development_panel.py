@@ -13,7 +13,9 @@ import numpy as np
 import torch
 
 from alignbeat.inference.measure_this import MeasureThisPredictor
-from alignbeat.model.meter import canonical_numerator
+from alignbeat.inference.meter import acf_grouping_probabilities, pulse_sequence
+from alignbeat.inference.stitching import predict_and_stitch_fragments
+from alignbeat.model.meter import canonical_numerator, marginalize_gs
 from beat_this.dataset.dataset import BeatDataModule
 
 
@@ -94,9 +96,9 @@ def run_fold(args, fold):
         ref_downbeats = (ref_beats[np.asarray(item["beat_value"]) == 1]
                          if item.get("downbeat_mask", True)
                          else np.asarray([], dtype=np.float64))
-        new_beats = np.asarray(output["beat_times"], dtype=np.float64)
-        new_downbeats = np.asarray(output["downbeat_times"], dtype=np.float64)
-        new_subdivisions = np.asarray(output["subdivision_event_times"], dtype=np.float64)
+        new_beats = np.asarray(output.beat_times, dtype=np.float64)
+        new_downbeats = np.asarray(output.downbeat_times, dtype=np.float64)
+        new_subdivisions = np.asarray(output.subdivision_event_times, dtype=np.float64)
         ref_beats = ref_beats[(ref_beats >= 5.0) & (ref_beats <= trim_end)]
         ref_downbeats = ref_downbeats[(ref_downbeats >= 5.0) & (ref_downbeats <= trim_end)]
         new_beats_eval = new_beats[(new_beats >= 5.0) & (new_beats <= trim_end)]
@@ -145,8 +147,8 @@ def run_fold(args, fold):
             "subdivision_tp": subdivision_tp,
             "subdivision_fp": len(new_subdivisions_eval) - subdivision_tp,
             "subdivision_fn": len(ref_subdivisions) - subdivision_tp,
-            "predicted_G": int(np.asarray(output["g_probabilities"]).argmax() + 2),
-            "predicted_S": int(np.asarray(output["s_probabilities"]).argmax() + 2),
+            "predicted_G": output.G,
+            "predicted_S": output.S,
             "reference_G": row.get("true_G"),
             "reference_S": row.get("true_S"),
             "historical_event_counts": row.get("events"),
@@ -167,12 +169,26 @@ def run_fold(args, fold):
 
         meter_ref = metrical_reference.get(key)
         if meter_ref and meter_ref.get("is_const_GS"):
-            pred_g = int(np.asarray(output["g_probabilities"]).argmax()) + 2
-            pred_s = int(np.asarray(output["s_probabilities"]).argmax()) + 2
+            pred_g = output.G
+            pred_s = output.S
             true_g, true_s = int(meter_ref["true_G"]), int(meter_ref["true_S"])
-            predicted_numerators = np.asarray(output["canonical_numerators"])
-            predicted_numerator = int(predicted_numerators[
-                np.asarray(output["numerator_probabilities"]).argmax()])
+            predicted_numerator = output.numerator
+            mel_t = torch.as_tensor(mel, dtype=torch.float32, device=predictor.device)
+            with torch.inference_mode():
+                _, _, _, enc_features = predict_and_stitch_fragments(
+                    mel_t, predictor.model, 1500, border_size=150,
+                    return_encoder_features=True, mixed_precision=True)
+                grp_model = predictor.grouping_model or predictor.model
+                grp_logits, grp_frames, _ = predict_and_stitch_fragments(
+                    mel_t, grp_model, 1500, border_size=150,
+                    return_encoder_features=False, mixed_precision=True)
+                grp_valid = (grp_frames >= 0) & (grp_frames < mel_t.shape[0])
+                p6_int = predictor.internal_readout.recording_probabilities(
+                    enc_features.unsqueeze(0))[0]
+                c0i_g, _ = marginalize_gs(p6_int)
+                _, cond_db = pulse_sequence(
+                    grp_logits[grp_valid], grp_frames[grp_valid], mel_t.shape[0])
+                acf_g = acf_grouping_probabilities(cond_db)
             fold_totals["verified_meter_n"] += 1
             fold_totals["g_correct"] += int(pred_g == true_g)
             fold_totals["s_correct"] += int(pred_s == true_s)
@@ -184,15 +200,15 @@ def run_fold(args, fold):
             per_recording[-1]["composition_id"] = composition
             per_recording[-1]["verified_GS_correct"] = (pred_g, pred_s) == (true_g, true_s)
             per_recording[-1]["G_probability_max_abs_error_vs_cached"] = float(
-                np.max(np.abs(np.asarray(output["c0i_g_probabilities"])
+                np.max(np.abs(c0i_g.detach().cpu().numpy()
                               - np.asarray(meter_ref["probs"]["C0_I"]))))
             per_recording[-1]["ACF_probability_max_abs_error_vs_cached"] = float(
-                np.max(np.abs(np.asarray(output["acf_g_probabilities"])
+                np.max(np.abs(np.asarray(acf_g)
                               - np.asarray(meter_ref["probs"]["C1_acf"]))))
             per_recording[-1]["g_probabilities"] = np.asarray(
-                output["g_probabilities"]).tolist()
+                output.g_probabilities).tolist()
             per_recording[-1]["s_probabilities"] = np.asarray(
-                output["s_probabilities"]).tolist()
+                output.s_probabilities).tolist()
             fold_totals["max_C0I_probability_abs_error"] = max(
                 fold_totals["max_C0I_probability_abs_error"],
                 per_recording[-1]["G_probability_max_abs_error_vs_cached"])

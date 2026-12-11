@@ -64,13 +64,11 @@ predictor = MeasureThisPredictor.from_fold(
 )
 prediction = predictor.predict_audio("recording.wav")
 
-print(prediction["beat_times"])
-print(prediction["downbeat_times"])
-print(prediction["subdivision_event_times"])
-print(prediction["G"], prediction["S"], prediction["numerator"])
-print(prediction["g_probabilities"])
-print(prediction["s_probabilities"])
-print(prediction["numerator_probabilities"])
+print(prediction.beat_times)
+print(prediction.downbeat_times)
+print(prediction.subdivision_event_times)
+print(prediction.G, prediction.S, prediction.numerator)
+print(prediction.gs_probabilities)
 ```
 
 `predict_mel` is also available for an already preprocessed `[frames,128]`

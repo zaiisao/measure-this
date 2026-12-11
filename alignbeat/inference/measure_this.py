@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -11,10 +12,43 @@ import torch
 from alignbeat.inference.decode import decode_four_class_greedy
 from alignbeat.inference.meter import infer_constant_meter
 from alignbeat.inference.stitching import predict_and_stitch_fragments
-from alignbeat.model.meter import MetricalReadout
+from alignbeat.model.meter import MetricalReadout, canonical_numerator
 from alignbeat.model.subdivision_count import sample_beat_sync_features
 from alignbeat.model.tracker import MeasureThisTracker
 from beat_this.preprocessing import LogMelSpect, load_audio
+
+
+@dataclass
+class Prediction:
+    beat_times: np.ndarray
+    downbeat_times: np.ndarray
+    subdivision_event_times: np.ndarray
+    g_probabilities: np.ndarray
+    s_probabilities: np.ndarray
+    subdivision_count_probabilities: np.ndarray
+
+    @property
+    def G(self):
+        return int(self.g_probabilities.argmax()) + 2
+
+    @property
+    def S(self):
+        return int(self.s_probabilities.argmax()) + 2
+
+    @property
+    def numerator(self):
+        return canonical_numerator(self.G, self.S)
+
+    @property
+    def gs_probabilities(self):
+        return np.concatenate([
+            self.s_probabilities[0] * self.g_probabilities,
+            self.s_probabilities[1] * self.g_probabilities,
+        ])
+
+    @property
+    def subdivision_counts(self):
+        return self.subdivision_count_probabilities.argmax(axis=-1) + 2
 
 
 class MeasureThisPredictor:
@@ -107,7 +141,7 @@ class MeasureThisPredictor:
         # The beat list is the complete beat sequence; downbeats are a subset of it.
         beats = event_frames
 
-        meter = infer_constant_meter(
+        p_g, s_external = infer_constant_meter(
             features, grouping_logits, grouping_frames, self.internal_readout,
             self.external_readout, valid_frames=mel.shape[0],
             threshold=event_threshold,
@@ -118,25 +152,20 @@ class MeasureThisPredictor:
                 features, beats[:-1], beats[1:])
             count_logits = self.model.subdivision_count_head(beat_sync)
             subdivision_counts = count_logits.softmax(dim=-1)
-            count_predictions = 2 + subdivision_counts.argmax(dim=-1)
         else:
             subdivision_counts = mel.new_zeros((0, 2))
-            count_predictions = torch.zeros(0, dtype=torch.long, device=self.device)
 
         # Match the historical evaluator: move float32 frame positions to NumPy
         # before dividing, since GPU float32 division can round one ULP differently.
         seconds = lambda values: values.detach().cpu().numpy().astype(np.float32) / float(fps)
-        return {
-            "beat_times": seconds(beats),
-            "downbeat_times": seconds(downbeats),
-            "subdivision_event_times": seconds(subdivision_frames),
-            "subdivision_count_per_beat_interval": count_predictions.cpu().numpy(),
-            "subdivision_count_probabilities": subdivision_counts.cpu().numpy(),
-            "candidate_times": seconds(frames),
-            "candidate_class_probabilities": probabilities.cpu().numpy(),
-            **{key: (value.detach().cpu().numpy() if torch.is_tensor(value) else value)
-               for key, value in meter.items()},
-        }
+        return Prediction(
+            beat_times=seconds(beats),
+            downbeat_times=seconds(downbeats),
+            subdivision_event_times=seconds(subdivision_frames),
+            g_probabilities=p_g.detach().cpu().numpy(),
+            s_probabilities=s_external.detach().cpu().numpy(),
+            subdivision_count_probabilities=subdivision_counts.detach().cpu().numpy(),
+        )
 
     @torch.inference_mode()
     def predict_audio(self, audio_path, *, event_threshold=0.5):

@@ -29,11 +29,6 @@ APPROVED_EXTERNAL_SD_ANNOTATION_SOURCES = {
     "guitarset": "official_jams:beat_position",
     "hjdb": "dataset_documentation:time_signature",
 }
-EXTERNAL_DATASETS_BY_ARM = {
-    "A1": frozenset({"guitarset", "filosax"}),
-    "A2": APPROVED_EXTERNAL_SD_NEGATIVE_DATASETS,
-    "A3": APPROVED_EXTERNAL_SD_NEGATIVE_DATASETS,
-}
 
 
 def _validate_asap_region(row: dict) -> None:
@@ -138,12 +133,12 @@ def _validate_external_s1(row: dict, dataset: str) -> None:
 
 
 def load_verified_external_s1_manifest(path: Path, fold: int,
-                                        training_items: set[str], arm: str):
+                                        training_items: set[str], arm: str = "A3"):
     """Select and validate only the current fold's approved training S=1 rows."""
     path = Path(path)
-    allowed_datasets = EXTERNAL_DATASETS_BY_ARM.get(str(arm))
-    if allowed_datasets is None:
-        raise ValueError(f"unknown expansion arm {arm!r}; no S=1 whitelist is defined")
+    if str(arm) != "A3":
+        raise ValueError(f"unsupported expansion arm {arm!r}; retained supervision uses 'A3'")
+    allowed_datasets = APPROVED_EXTERNAL_SD_NEGATIVE_DATASETS
     required = {
         "dataset", "recording_id", "composition_id", "split_fold", "signature",
         "written_N", "written_D", "written_B", "S", "start_time_s", "end_time_s",

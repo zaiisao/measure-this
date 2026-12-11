@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import csv
-import json
-import re
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +13,6 @@ from alignbeat.model.meter import MetricalReadout
 
 GS_CLASSES = ((2, 2), (3, 2), (4, 2), (2, 3), (3, 3), (4, 3))
 GS_TO_IDX = {gs: i for i, gs in enumerate(GS_CLASSES)}
-GS_LABELS = [f"({g},{s})" for g, s in GS_CLASSES]
 
 CANONICAL_GS = {
     "2/2": (2, 2),
@@ -168,48 +165,28 @@ def load_external_metrical_manifest(
     return out
 
 
-MetricalSegmentationHead = MetricalReadout
-
-
-def partial_metrical_nll_from_probabilities(
-    probabilities: torch.Tensor,
+def normalized_meter_loss(
+    readout: MetricalReadout,
+    encoder_features: torch.Tensor,
     compatible_masks: torch.Tensor,
     padding_mask: torch.Tensor,
-    g_weights: tuple[float, float, float] | list[float] | None = None,
+    *,
+    g_weights=None,
+    normalizer: float = 1.0,
 ) -> torch.Tensor:
-    """Sum the historical masked six-class NLL over labelled valid frames."""
-    if probabilities.shape != compatible_masks.shape or probabilities.shape[-1] != 6:
-        raise ValueError("probabilities and six-class compatibility masks must match")
-    if padding_mask.shape != probabilities.shape[:2]:
-        raise ValueError("padding_mask must match the [batch,frames] dimensions")
-    mass = (probabilities * compatible_masks.to(probabilities.dtype)).sum(-1)
-    nll = -mass.clamp_min(1e-12).log()
-    weights = torch.ones_like(nll)
-    if g_weights is not None:
-        if len(g_weights) != 3:
-            raise ValueError("g_weights must be ordered for G2, G3, G4")
-        has_g = torch.stack((compatible_masks[..., 0] | compatible_masks[..., 3],
-                             compatible_masks[..., 1] | compatible_masks[..., 4],
-                             compatible_masks[..., 2] | compatible_masks[..., 5]), dim=-1)
-        for index, weight in enumerate(g_weights):
-            only_g = has_g[..., index] & (has_g.sum(-1) == 1)
-            weights = torch.where(only_g, torch.full_like(weights, float(weight)), weights)
-    supervised = padding_mask & (~compatible_masks.all(dim=-1))
-    return torch.where(supervised, nll * weights, probabilities.sum(-1) * 0.0).sum()
-
-
-def normalized_meter_loss(readout: MetricalReadout,
-                          encoder_features: torch.Tensor,
-                          compatible_masks: torch.Tensor,
-                          padding_mask: torch.Tensor,
-                          *, g_weights=None, normalizer: float = 1.0) -> torch.Tensor:
-    """Historical partial-label C0 loss divided by its train-side normalization."""
+    """Partial-label C0 loss divided by its train-side normalization."""
     if not float(normalizer) > 0:
         raise ValueError("normalizer must be positive")
-    probabilities = readout(encoder_features).softmax(dim=-1)
-    return partial_metrical_nll_from_probabilities(
-        probabilities, compatible_masks, padding_mask, g_weights=g_weights
-    ) / float(normalizer)
+    return (
+        partial_metrical_nll(
+            readout(encoder_features),
+            compatible_masks,
+            padding_mask,
+            g_weights=g_weights,
+            reduction="sum",
+        )
+        / float(normalizer)
+    )
 
 
 def build_batch_metrical_masks(
@@ -334,102 +311,48 @@ def build_batch_metrical_masks(
 
 
 def partial_metrical_nll(
-    seg_logits: torch.Tensor,
-    compatible_masks: torch.Tensor,
-    padding_mask: torch.Tensor,
-) -> torch.Tensor:
-    """Compute partial-label categorical NLL averaged over all valid tokens T.
-
-    L_seg = -(1 / T) * sum_{t=1}^T log sum_{m in M_t} p_t(m | X),
-    where T is the number of valid non-padding encoder tokens (including tokens
-    with completely unknown meter). Tokens with all 6 classes compatible produce
-    exact zero loss and exact zero gradient.
-    """
-    if seg_logits.ndim != 3 or seg_logits.shape[-1] != len(GS_CLASSES):
-        raise ValueError(f"expected [B, T, 6] seg_logits, got {tuple(seg_logits.shape)}")
-    if compatible_masks.shape != seg_logits.shape:
-        raise ValueError("compatible_masks shape must match seg_logits")
-    if padding_mask.shape != seg_logits.shape[:2]:
-        raise ValueError("padding_mask shape must match [B, T]")
-
-    logits_f = seg_logits.float()
-    log_probs = F.log_softmax(logits_f, dim=-1)
-    log_mass = torch.logsumexp(log_probs.masked_fill(~compatible_masks, -torch.inf), dim=-1)
-
-    is_supervised = padding_mask & (~compatible_masks.all(dim=-1))
-    zero = logits_f.sum() * 0.0
-    token_nll = torch.where(is_supervised, -log_mass, zero)
-
-    t_valid = padding_mask.sum().clamp_min(1).to(logits_f.dtype)
-    return token_nll.sum() / t_valid
-
-
-def partial_metrical_nll_sum(
-    seg_logits: torch.Tensor,
-    compatible_masks: torch.Tensor,
-    padding_mask: torch.Tensor,
-) -> torch.Tensor:
-    """Compute summed partial-label categorical NLL over all valid non-padding tokens.
-
-    L_seg = - sum_{b, t in valid} log sum_{m in M_{b,t}} p_{b,t}(m | X).
-    Unknown-meter tokens and padding tokens contribute exact zero loss and gradient.
-    """
-    if seg_logits.ndim != 3 or seg_logits.shape[-1] != len(GS_CLASSES):
-        raise ValueError(f"expected [B, T, 6] seg_logits, got {tuple(seg_logits.shape)}")
-    if compatible_masks.shape != seg_logits.shape:
-        raise ValueError("compatible_masks shape must match seg_logits")
-    if padding_mask.shape != seg_logits.shape[:2]:
-        raise ValueError("padding_mask shape must match [B, T]")
-
-    logits_f = seg_logits.float()
-    log_probs = F.log_softmax(logits_f, dim=-1)
-    log_mass = torch.logsumexp(log_probs.masked_fill(~compatible_masks, -torch.inf), dim=-1)
-
-    is_supervised = padding_mask & (~compatible_masks.all(dim=-1))
-    zero = logits_f.sum() * 0.0
-    token_nll = torch.where(is_supervised, -log_mass, zero)
-    return token_nll.sum()
-
-
-def partial_metrical_nll_weighted(
-    seg_logits: torch.Tensor,
-    compatible_masks: torch.Tensor,
+    logits: torch.Tensor,
+    compatible: torch.Tensor,
     padding_mask: torch.Tensor,
     g_weights: tuple[float, float, float] | list[float] | None = None,
+    reduction: str = "sum",
 ) -> torch.Tensor:
-    """Compute class-weighted summed partial-label categorical NLL.
+    """Partial-label categorical NLL over valid non-padding encoder tokens.
 
-    Tokens where G is uniquely supervised as g in {2,3,4} receive weight w_g;
-    S-only tokens receive weight 1.0; unknown/unsupported/padding tokens
-    produce exact zero loss and zero gradient.
+    Tokens where all six classes are compatible (unknown meter) and padded
+    tokens contribute exact zero loss and zero gradient. When ``g_weights`` is
+    provided, tokens with a uniquely specified G in {2, 3, 4} receive w_g and
+    S-only tokens receive weight 1.0.
     """
-    if seg_logits.ndim != 3 or seg_logits.shape[-1] != len(GS_CLASSES):
-        raise ValueError(f"expected [B, T, 6] seg_logits, got {tuple(seg_logits.shape)}")
-    if compatible_masks.shape != seg_logits.shape:
-        raise ValueError("compatible_masks shape must match seg_logits")
-    if padding_mask.shape != seg_logits.shape[:2]:
-        raise ValueError("padding_mask shape must match [B, T]")
-
-    logits_f = seg_logits.float()
-    log_probs = F.log_softmax(logits_f, dim=-1)
-    log_mass = torch.logsumexp(log_probs.masked_fill(~compatible_masks, -torch.inf), dim=-1)
+    log_p = logits.float().log_softmax(dim=-1)
+    log_mass = torch.logsumexp(
+        log_p.masked_fill(~compatible, -torch.inf),
+        dim=-1,
+    )
+    supervised = padding_mask & ~compatible.all(dim=-1)
 
     if g_weights is None:
         weights = torch.ones_like(log_mass)
     else:
-        w2, w3, w4 = (float(g_weights[0]), float(g_weights[1]), float(g_weights[2]))
-        has_g2 = compatible_masks[..., 0] | compatible_masks[..., 3]
-        has_g3 = compatible_masks[..., 1] | compatible_masks[..., 4]
-        has_g4 = compatible_masks[..., 2] | compatible_masks[..., 5]
-        only_g2 = has_g2 & (~has_g3) & (~has_g4)
-        only_g3 = has_g3 & (~has_g2) & (~has_g4)
-        only_g4 = has_g4 & (~has_g2) & (~has_g3)
+        if len(g_weights) != 3:
+            raise ValueError("g_weights must be ordered for G2, G3, G4")
+        has_g = torch.stack(
+            (
+                compatible[..., 0] | compatible[..., 3],
+                compatible[..., 1] | compatible[..., 4],
+                compatible[..., 2] | compatible[..., 5],
+            ),
+            dim=-1,
+        )
         weights = torch.ones_like(log_mass)
-        weights = torch.where(only_g2, torch.full_like(weights, w2), weights)
-        weights = torch.where(only_g3, torch.full_like(weights, w3), weights)
-        weights = torch.where(only_g4, torch.full_like(weights, w4), weights)
+        for index, weight in enumerate(g_weights):
+            only_g = has_g[..., index] & (has_g.sum(-1) == 1)
+            weights = torch.where(only_g, torch.full_like(weights, float(weight)), weights)
 
-    is_supervised = padding_mask & (~compatible_masks.all(dim=-1))
-    zero = logits_f.sum() * 0.0
-    token_nll = torch.where(is_supervised, -weights * log_mass, zero)
-    return token_nll.sum()
+    zero = log_p.sum() * 0.0
+    token_nll = torch.where(supervised, -weights * log_mass, zero)
+    if reduction == "sum":
+        return token_nll.sum()
+    if reduction == "mean":
+        return token_nll.sum() / padding_mask.sum().clamp_min(1).to(log_p.dtype)
+    raise ValueError(f"unsupported reduction {reduction!r}; expected 'sum' or 'mean'")

@@ -2,12 +2,21 @@
 import csv
 import gzip
 import json
-import numpy as np
-import re
-import torch
-from collections import Counter, defaultdict
-from torch.utils.data import DataLoader, Sampler
 import random
+import re
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader, Sampler
+
+from alignbeat.integration.supervision import (
+    load_verified_asap_sd_metadata,
+    load_verified_external_s1_manifest,
+)
+from beat_this.dataset import BeatDataModule
+from beat_this.dataset.dataset import BeatTrackingDataset
 
 
 class CompositionBalancedSampler(Sampler):
@@ -57,13 +66,6 @@ class CompositionBalancedSampler(Sampler):
                     raise RuntimeError(f"sampler quota cannot be met for {group}")
         rng.shuffle(selected)
         return iter(selected)
-from pathlib import Path
-from beat_this.dataset import BeatDataModule
-from beat_this.dataset.dataset import BeatTrackingDataset
-from alignbeat.integration.supervision import (
-    load_verified_asap_sd_metadata,
-    load_verified_external_s1_manifest,
-)
 
 
 FOUR_CLASS_NAMES = ("DB", "B", "SD", "BG")
@@ -302,38 +304,8 @@ class AlignBeatDataModule(BeatDataModule):
             else:
                 group = "other"
             groups[group].setdefault(comp, []).append(index)
-        quotas = {"s3": min(int(round(len(ds) * 0.10)),
-                             4 * sum(len(ix) for ix in groups["s3"].values())),
-                  "s1": int(round(len(ds) * 0.10))}
-        quotas["other"] = len(ds) - sum(quotas.values())
-        # If a requested stratum is empty, redistribute its quota evenly to the
-        # populated strata; current ASAP folds have all three strata populated.
-        missing_mass = sum(quotas[g] for g in groups if not groups[g])
-        for group in groups:
-            if groups[group]:
-                quotas[group] += missing_mass // sum(bool(v) for v in groups.values())
         self._expansion_sampler = CompositionBalancedSampler(
             groups, len(ds), 20261119 + int(self.fold or 0))
-        audit_sampler = CompositionBalancedSampler(
-            groups, len(ds), 20261119 + int(self.fold or 0))
-        sampled = Counter()
-        repetitions = Counter()
-        for idx in audit_sampler:
-            for group, comps in groups.items():
-                if any(idx in indexes for indexes in comps.values()):
-                    sampled[group] += 1
-                    repetitions[(group, idx)] += 1
-                    break
-        self.sampling_audit = {
-            "group_compositions": {g: len(v) for g, v in groups.items()},
-            "group_recordings": {g: sum(len(x) for x in v.values()) for g, v in groups.items()},
-            "group_mass": {g: quotas[g] / len(ds) for g in groups},
-            "one_epoch_sampled_recordings_by_group": dict(sampled),
-            "max_recording_repeats_by_group": {
-                g: max((count for (group, _), count in repetitions.items() if group == g), default=0)
-                for g in groups},
-            "num_samples_per_epoch": len(ds),
-        }
 
     def train_dataloader(self):
         if not self.composition_balanced:

@@ -61,7 +61,9 @@ def subset_select_dp(cost):
     if _HAVE_NUMBA:
         choice = np.zeros((M + 1, N + 1), dtype=np.int32)
 
-        _dp_kernel(np.ascontiguousarray(cost), choice)
+        best = float(_dp_kernel(np.ascontiguousarray(cost), choice))
+        if not np.isfinite(best):
+            raise ValueError("no finite order-preserving assignment satisfies eligibility masks")
         sigma = np.empty(M, dtype=np.int64)
         j = N
         for i in range(M, 0, -1):
@@ -94,6 +96,8 @@ def subset_select_dp(cost):
         choice[i, 1:] = arg
         previous = current
 
+    if not np.isfinite(previous[N]):
+        raise ValueError("no finite order-preserving assignment satisfies eligibility masks")
     sigma = np.empty(M, dtype=np.int64)
     j = N
     for i in range(M, 0, -1):

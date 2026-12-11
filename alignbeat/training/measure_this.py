@@ -10,7 +10,7 @@ from alignbeat.model.subdivision_count import (
     class_composition_balanced_cross_entropy,
     sample_beat_sync_features,
 )
-from alignbeat.training.meter import partial_metrical_nll_weighted
+from alignbeat.training.meter import partial_metrical_nll
 
 
 def count_interval_logits(model, batch, prediction, targets, criterion_stats,
@@ -92,7 +92,7 @@ def a5_objective(model, event_criterion, batch, prediction, *, count_alpha,
         count_loss = event_losses["total"] * 0.0
 
     meter_logits = metrical_readout(prediction["encoder_features"])
-    meter_loss = float(c_a) * partial_metrical_nll_weighted(
+    meter_loss = float(c_a) * partial_metrical_nll(
         meter_logits, metrical_masks, batch["padding_mask"], g_weights=g_weights)
     total = event_losses["total"] + float(count_alpha) * count_loss + meter_loss
     return {

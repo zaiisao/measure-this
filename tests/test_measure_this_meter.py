@@ -1,6 +1,7 @@
 import numpy as np
 import torch
 
+from alignbeat.inference.measure_this import Prediction
 from alignbeat.inference.meter import acf_grouping_probabilities, pulse_sequence
 from alignbeat.inference.decode import decode_four_class_greedy
 from alignbeat.model.meter import (
@@ -12,7 +13,7 @@ from alignbeat.model.meter import (
     joint_gs_probabilities,
     marginalize_gs,
 )
-from alignbeat.training.meter import partial_metrical_nll_weighted
+from alignbeat.training.meter import partial_metrical_nll
 
 
 def test_gs_marginals_fusion_and_canonical_numerator():
@@ -90,9 +91,41 @@ def test_partial_meter_loss_is_zero_for_unknown_frames_and_masks_padding():
     masks = torch.ones_like(logits, dtype=torch.bool)
     masks[0, 1] = torch.tensor([True, False, False, False, False, False])
     padding = torch.tensor([[True, True, False]])
-    loss = partial_metrical_nll_weighted(logits, masks, padding)
+    loss = partial_metrical_nll(logits, masks, padding)
     expected = -torch.log_softmax(logits[0, 1], dim=-1)[0]
     assert torch.allclose(loss, expected)
     loss.backward()
     assert torch.count_nonzero(logits.grad[0, 0]) == 0
     assert torch.count_nonzero(logits.grad[0, 2]) == 0
+
+
+def test_partial_meter_loss_supports_mean_reduction_and_g_weights():
+    logits = torch.randn(1, 3, 6, requires_grad=True)
+    masks = torch.ones_like(logits, dtype=torch.bool)
+    # Frame 0: G3 (S unknown) -> weight w3=2.5; Frame 1: S2 (G unknown) -> weight 1.0
+    masks[0, 0] = torch.tensor([False, True, False, False, True, False])
+    masks[0, 1] = torch.tensor([True, True, True, False, False, False])
+    padding = torch.tensor([[True, True, False]])
+    loss_sum = partial_metrical_nll(logits, masks, padding, g_weights=(1.0, 2.5, 0.5), reduction="sum")
+    loss_mean = partial_metrical_nll(logits, masks, padding, reduction="mean")
+    lp = torch.log_softmax(logits, dim=-1)
+    expected_sum = -2.5 * torch.logsumexp(lp[0, 0, [1, 4]], dim=-1) - torch.logsumexp(lp[0, 1, :3], dim=-1)
+    expected_mean = (-torch.logsumexp(lp[0, 0, [1, 4]], dim=-1) - torch.logsumexp(lp[0, 1, :3], dim=-1)) / 2.0
+    assert torch.allclose(loss_sum, expected_sum)
+    assert torch.allclose(loss_mean, expected_mean)
+
+
+def test_prediction_dataclass_properties():
+    pred = Prediction(
+        beat_times=np.array([0.5, 1.0]),
+        downbeat_times=np.array([0.5]),
+        subdivision_event_times=np.array([0.75]),
+        g_probabilities=np.array([0.7, 0.2, 0.1]),
+        s_probabilities=np.array([0.1, 0.9]),
+        subdivision_count_probabilities=np.array([[0.2, 0.8]]),
+    )
+    assert pred.G == 2
+    assert pred.S == 3
+    assert pred.numerator == 6
+    assert pred.subdivision_counts.tolist() == [3]
+    assert np.allclose(pred.gs_probabilities, [0.07, 0.02, 0.01, 0.63, 0.18, 0.09])

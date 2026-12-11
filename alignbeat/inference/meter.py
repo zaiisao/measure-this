@@ -9,9 +9,7 @@ import torch
 
 from alignbeat.model.meter import (
     MetricalReadout,
-    canonical_numerator_probabilities,
     fuse_g_probabilities,
-    joint_gs_probabilities,
     marginalize_gs,
 )
 
@@ -75,21 +73,4 @@ def infer_constant_meter(encoder_features: torch.Tensor,
     p_g_acf = torch.as_tensor(acf_grouping_probabilities(conditional_db),
                               device=g_internal.device, dtype=g_internal.dtype)
     p_g = fuse_g_probabilities(g_internal, p_g_acf)
-    p_gs = joint_gs_probabilities(p_g, s_external)
-    p_num, numerators = canonical_numerator_probabilities(p_gs)
-    g_hat = int(p_g.argmax().item()) + 2
-    s_hat = int(s_external.argmax().item()) + 2
-    numerator_hat = numerators[int(p_num.argmax().item())]
-    return {
-        "G": g_hat,
-        "S": s_hat,
-        "numerator": numerator_hat,
-        "g_probabilities": p_g,
-        "s_probabilities": s_external,
-        "gs_probabilities": p_gs,
-        "canonical_numerators": numerators,
-        "numerator_probabilities": p_num,
-        "acf_g_probabilities": p_g_acf,
-        "c0i_g_probabilities": g_internal,
-        "conditional_downbeat_probabilities": conditional_db,
-    }
+    return p_g, s_external
