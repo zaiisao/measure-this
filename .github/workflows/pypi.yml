@@ -1,4 +1,4 @@
-name: Build AlignBeat distributions
+name: Build Measure This distributions
 
 on:
   workflow_dispatch:
@@ -26,5 +26,5 @@ jobs:
       - name: Upload distributions for review
         uses: actions/upload-artifact@v4
         with:
-          name: alignbeat-release-dists
+          name: measure-this-release-dists
           path: dist/

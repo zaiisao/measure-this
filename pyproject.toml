@@ -3,9 +3,9 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "alignbeat"
-version = "1.0.0"
-description = "AlignBeat: beat and downbeat tracking with latent order-preserving alignment, built on Beat This!"
+name = "measure-this"
+version = "0.1.0.dev0"
+description = "Measure This! — rhythmic and metrical recognition from partially labeled musical audio"
 readme = "README.md"
 classifiers = [
     "Intended Audience :: Science/Research",
@@ -51,7 +51,7 @@ preprocess = [
 include = ["beat_this*", "alignbeat*"]
 
 [project.urls]
-Repository = "https://github.com/zaiisao/AlignBeat"
+Repository = "https://github.com/zaiisao/measure-this"
 Paper = "https://arxiv.org/abs/2510.14391v3"
 Upstream = "https://github.com/CPJKU/beat_this"
 

@@ -22,6 +22,10 @@ class MeasureThisPredictor:
 
     Checkpoint files stay outside Git. ``predict_mel`` accepts a 50 Hz, 128-bin
     log-mel tensor with the preprocessing used by Beat This.
+
+    Omitting the optional ``grouping_checkpoint`` uses the A5 model instead of
+    the A0 model for beat-index ACF evidence and therefore does not reproduce
+    the selected Experiment 16 configuration.
     """
 
     def __init__(self, acoustic_checkpoint, internal_checkpoint,
