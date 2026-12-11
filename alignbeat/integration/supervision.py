@@ -132,12 +132,13 @@ def _validate_external_s1(row: dict, dataset: str) -> None:
         raise ValueError(f"external S=1 region has invalid time bounds: {dataset}/{row.get('recording_id')}")
 
 
-def load_verified_external_s1_manifest(path: Path, fold: int,
-                                        training_items: set[str], arm: str = "A3"):
+def load_verified_external_s1_manifest(
+    path: Path,
+    fold: int,
+    training_items: set[str],
+):
     """Select and validate only the current fold's approved training S=1 rows."""
     path = Path(path)
-    if str(arm) != "A3":
-        raise ValueError(f"unsupported expansion arm {arm!r}; retained supervision uses 'A3'")
     allowed_datasets = APPROVED_EXTERNAL_SD_NEGATIVE_DATASETS
     required = {
         "dataset", "recording_id", "composition_id", "split_fold", "signature",

@@ -57,10 +57,8 @@ def infer_constant_meter(encoder_features: torch.Tensor,
                          internal_readout: MetricalReadout,
                          external_readout: MetricalReadout,
                          valid_frames: int,
-                         threshold: float = 0.5) -> dict:
+                         threshold: float = 0.5) -> tuple[torch.Tensor, torch.Tensor]:
     """Run the selected C0-I + ACF G fusion and C0-IE S readout."""
-    if encoder_features.ndim != 2 or encoder_features.shape[-1] != 512:
-        raise ValueError("encoder_features must have shape [frames,512]")
     with torch.no_grad():
         p6_internal = internal_readout.recording_probabilities(
             encoder_features.unsqueeze(0))[0]

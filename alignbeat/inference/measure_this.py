@@ -52,23 +52,25 @@ class Prediction:
 
 
 class MeasureThisPredictor:
-    """Load one fold's A5 acoustic model and C0-I/C0-IE metrical readouts.
+    """Load one fold's A5 and A0 acoustic models and C0-I/C0-IE metrical readouts.
 
     Checkpoint files stay outside Git. ``predict_mel`` accepts a 50 Hz, 128-bin
-    log-mel tensor with the preprocessing used by Beat This.
-
-    Omitting the optional ``grouping_checkpoint`` uses the A5 model instead of
-    the A0 model for beat-index ACF evidence and therefore does not reproduce
+    log-mel tensor with the preprocessing used by Beat This. Both the A5
+    acoustic checkpoint and the A0 grouping checkpoint are required to reproduce
     the selected Experiment 16 configuration.
     """
 
-    def __init__(self, acoustic_checkpoint, internal_checkpoint,
-                 external_checkpoint, device="cpu", grouping_checkpoint=None):
+    def __init__(
+        self,
+        acoustic_checkpoint,
+        internal_checkpoint,
+        external_checkpoint,
+        grouping_checkpoint,
+        device="cpu",
+    ):
         self.device = torch.device(device)
         self.model = self._load_acoustic(acoustic_checkpoint)
-        self.grouping_model = (self._load_acoustic(grouping_checkpoint)
-                               if grouping_checkpoint else None)
-
+        self.grouping_model = self._load_acoustic(grouping_checkpoint)
         self.internal_readout = self._load_readout(internal_checkpoint)
         self.external_readout = self._load_readout(external_checkpoint)
 
@@ -120,12 +122,16 @@ class MeasureThisPredictor:
         logits, frames, _fragment, features = predict_and_stitch_fragments(
             mel, self.model, fragment_size, border_size=stitch_border,
             return_encoder_features=True, mixed_precision=mixed_precision)
-        grouping_logits, grouping_frames = logits, frames
-        if self.grouping_model is not None:
-            grouping_logits, grouping_frames, _ = predict_and_stitch_fragments(
-                mel, self.grouping_model, fragment_size,
-                border_size=stitch_border, return_encoder_features=False,
-                mixed_precision=mixed_precision)
+        grouping_logits, grouping_frames, _ = (
+            predict_and_stitch_fragments(
+                mel,
+                self.grouping_model,
+                fragment_size,
+                border_size=stitch_border,
+                return_encoder_features=False,
+                mixed_precision=mixed_precision,
+            )
+        )
         # Match historical greedy decoding's half-open recording interval.
         valid = (frames >= 0) & (frames < mel.shape[0])
         logits, frames = logits[valid], frames[valid]
@@ -133,11 +139,15 @@ class MeasureThisPredictor:
                           & (grouping_frames < mel.shape[0]))
         grouping_logits = grouping_logits[grouping_valid]
         grouping_frames = grouping_frames[grouping_valid]
-        probabilities = logits.float().softmax(dim=-1)
-        classes, event_frames, downbeats, subdivision_frames = (
+        _, event_frames, downbeats, subdivision_frames = (
             decode_four_class_greedy(
-                logits, frames, mel.shape[0], tau=event_threshold,
-                subdivision_tau=subdivision_threshold))
+                logits,
+                frames,
+                mel.shape[0],
+                tau=event_threshold,
+                subdivision_tau=subdivision_threshold,
+            )
+        )
         # The beat list is the complete beat sequence; downbeats are a subset of it.
         beats = event_frames
 

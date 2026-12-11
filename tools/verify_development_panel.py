@@ -178,7 +178,7 @@ def run_fold(args, fold):
                 _, _, _, enc_features = predict_and_stitch_fragments(
                     mel_t, predictor.model, 1500, border_size=150,
                     return_encoder_features=True, mixed_precision=True)
-                grp_model = predictor.grouping_model or predictor.model
+                grp_model = predictor.grouping_model
                 grp_logits, grp_frames, _ = predict_and_stitch_fragments(
                     mel_t, grp_model, 1500, border_size=150,
                     return_encoder_features=False, mixed_precision=True)

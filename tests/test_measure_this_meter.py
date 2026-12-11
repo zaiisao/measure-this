@@ -1,4 +1,6 @@
+import json
 import numpy as np
+import pytest
 import torch
 
 from alignbeat.inference.measure_this import Prediction
@@ -13,7 +15,12 @@ from alignbeat.model.meter import (
     joint_gs_probabilities,
     marginalize_gs,
 )
-from alignbeat.training.meter import partial_metrical_nll
+from alignbeat.training.dp import subset_select_dp
+from alignbeat.training.meter import (
+    build_batch_metrical_masks,
+    c0_meter_loss,
+    partial_metrical_nll,
+)
 
 
 def test_gs_marginals_fusion_and_canonical_numerator():
@@ -129,3 +136,107 @@ def test_prediction_dataclass_properties():
     assert pred.numerator == 6
     assert pred.subdivision_counts.tolist() == [3]
     assert np.allclose(pred.gs_probabilities, [0.07, 0.02, 0.01, 0.63, 0.18, 0.09])
+
+
+def test_subset_select_dp_handles_masks_ties_and_infeasibility():
+    # Exact tie prefers later candidates: row 0 ties at 0,1; row 1 ties at 2,3 -> [1, 3]
+    tied = np.array([
+        [1.0, 1.0, 5.0, 5.0],
+        [5.0, 5.0, 1.0, 1.0],
+    ])
+    assert subset_select_dp(tied).tolist() == [1, 3]
+
+    # +inf eligibility mask forces [0, 2]
+    masked = np.array([
+        [1.0, np.inf, 5.0, 5.0],
+        [5.0, 5.0, 1.0, np.inf],
+    ])
+    assert subset_select_dp(masked).tolist() == [0, 2]
+
+    # Infeasible +inf mask raises visibly
+    infeasible = np.array([
+        [np.inf, np.inf, np.inf],
+        [1.0, 1.0, 1.0],
+    ])
+    with pytest.raises(ValueError):
+        subset_select_dp(infeasible)
+
+
+def test_c0_meter_loss_preserves_probability_floor_and_gradient():
+    probs = torch.tensor([[[1e-15, 0.2, 0.2, 0.2, 0.2, 0.2 - 1e-15]]], requires_grad=True)
+    masks = torch.tensor([[[True, False, False, False, False, False]]])
+    padding = torch.tensor([[True]])
+    loss = c0_meter_loss(probs, masks, padding, g_weights=(2.0, 1.0, 1.0))
+    expected = -2.0 * torch.log(torch.tensor(1e-12))
+    assert torch.allclose(loss, expected)
+    loss.backward()
+    # Below the 1e-12 probability floor, clamp_min detaches the gradient.
+    assert torch.count_nonzero(probs.grad) == 0
+
+
+def test_build_batch_metrical_masks_sources_crop_conversion_and_padding():
+    # 5 frames at 50 Hz -> [0.00..0.02, 0.02..0.04, 0.04..0.06, 0.06..0.08, 0.08..0.10]
+    batch = {
+        "spect": torch.zeros((4, 5, 128)),
+        "padding_mask": torch.tensor([
+            [True, True, True, True, False],   # frame 4 is padded
+            [True, True, True, True, True],
+            [True, True, True, True, True],
+            [True, True, True, True, True],
+        ]),
+        "four_class_eval_regions": [
+            json.dumps([{"start_s": 0.01, "end_s": 0.07, "signature": "3/4"}]),
+            "[]",
+            "[]",
+            "[]",
+        ],
+        "dataset": ["asap", "ballroom", "harmonix", "gaps"],
+        "spect_path": [
+            "asap/piece1/track.npy",
+            "ballroom/rec1/track_ts100.npy",   # tempo_factor = 2.0
+            "harmonix/rec2/track.npy",
+            "gaps/rec3/track.npy",
+        ],
+        "start_frame": torch.tensor([0, 5, 10, 0]),  # crop_start = [0.0, 0.10, 0.20, 0.0]
+    }
+    ext_s1 = {
+        "ballroom/rec1": [{"start_time_s": 0.20, "end_time_s": 0.32, "signature": "4/4"}],
+        # local = [0.20/2 - 0.10, 0.32/2 - 0.10] = [0.00, 0.06] -> frames 0, 1, 2
+    }
+    exp_v3 = {
+        "harmonix/rec2": [{"start_time_s": 0.22, "end_time_s": 0.28, "signature": "6/8"}],
+        # local = [0.02, 0.08] -> frames 1, 2, 3
+    }
+    ext_v3 = {
+        "gaps/rec3": [
+            {"start_time_s": 0.00, "end_time_s": 0.04, "compatible_mask_6": "010010"},  # G3 unknown S
+            {"start_time_s": 0.06, "end_time_s": 0.10, "signature": "5/4"},  # unsupported -> unknown (all True)
+        ]
+    }
+    masks = build_batch_metrical_masks(
+        batch, fps=50.0,
+        external_s1_by_key=ext_s1,
+        expanded_metrical_by_key=exp_v3,
+        external_metrical_by_key=ext_v3,
+    )
+    # Item 0 (ASAP 3/4 -> (3,2)=idx 1): cells inside [0.01, 0.07] are frames 1, 2; frame 4 padded
+    assert masks[0, 0].all()
+    assert masks[0, 1].tolist() == [False, True, False, False, False, False]
+    assert masks[0, 2].tolist() == [False, True, False, False, False, False]
+    assert masks[0, 3].all() and masks[0, 4].all()
+
+    # Item 1 (external S1 4/4 -> (4,2)=idx 2, tempo 2x, crop_start 0.10s -> frames 0, 1, 2)
+    for t in (0, 1, 2):
+        assert masks[1, t].tolist() == [False, False, True, False, False, False]
+    assert masks[1, 3].all() and masks[1, 4].all()
+
+    # Item 2 (expanded 6/8 -> (2,3)=idx 3, crop_start 0.20s -> frames 1, 2, 3)
+    assert masks[2, 0].all()
+    for t in (1, 2, 3):
+        assert masks[2, t].tolist() == [False, False, False, True, False, False]
+    assert masks[2, 4].all()
+
+    # Item 3 (external time-sig-only 010010 on [0.0, 0.04] -> frames 0, 1; unsupported 5/4 -> all True)
+    assert masks[3, 0].tolist() == [False, True, False, False, True, False]
+    assert masks[3, 1].tolist() == [False, True, False, False, True, False]
+    assert masks[3, 2].all() and masks[3, 3].all() and masks[3, 4].all()

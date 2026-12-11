@@ -220,7 +220,7 @@ class AlignBeatDataModule(BeatDataModule):
 
     def __init__(self, *args, four_class=False, sd_supervision="none",
                  sd_label_root=None, four_class_candidates=1500,
-                 expanded_s1_manifest=None, expansion_arm="A0",
+                 expanded_s1_manifest=None,
                  composition_balanced=False, **kwargs):
         super().__init__(*args, **kwargs)
         if sd_supervision not in {"none", "full"}:
@@ -230,7 +230,6 @@ class AlignBeatDataModule(BeatDataModule):
         self.sd_label_root = Path(sd_label_root) if sd_label_root else DEFAULT_SD_LABEL_ROOT.resolve()
         self.four_class_candidates = int(four_class_candidates)
         self.expanded_s1_manifest = Path(expanded_s1_manifest) if expanded_s1_manifest else None
-        self.expansion_arm = str(expansion_arm)
         self.composition_balanced = bool(composition_balanced)
         self.expanded_s1 = None
         self.expanded_s1_audit = None
@@ -258,7 +257,6 @@ class AlignBeatDataModule(BeatDataModule):
                     self.expanded_s1_manifest,
                     int(self.fold),
                     set(getattr(self, "train_items", [])),
-                    self.expansion_arm,
                 )
             else:
                 self.expanded_s1 = None
