@@ -38,7 +38,9 @@ The frozen evaluation configuration is `q6_hybrid_C0I_C1acf`:
 6. Equal-weight product of C0-I G probabilities and C1 probabilities.
 7. An unconditional-G approximation: multiply the fused G probabilities by
    C0-IE's S probabilities. This does not use C0-I's conditional `G|S` output.
-8. Aggregate equivalent `(G,S)` classes by canonical numerator `G*S`.
+8. Map the six `(G,S)` classes to conventional canonical numerators
+   `(2, 3, 4, 6, 9, 12)`: simple meter (`S=2`) maps to `G` and compound meter
+   (`S=3`) maps to `3G`.
 
 The historical Experiment 16 scoring pipeline combines C0-I features/posteriors
 from A5 with C1 ACF inputs from the frozen A0 checkpoint. For each A0 candidate,
@@ -50,9 +52,10 @@ Reproducing the published G/S scores therefore requires both acoustic
 checkpoints; using A5 alone for ACF is a different inference configuration.
 
 The joint distribution is ordered as `((2,2),(3,2),(4,2),(2,3),(3,3),(4,3))`.
-The canonical numerator classes are `(4,6,8,9,12)`, where numerator 6 receives
-mass from both `(3,2)` and `(2,3)`. Numerator output does not identify a
-denominator or written time signature.
+The canonical numerator classes are `(2,3,4,6,9,12)`, using `numerator = G` for
+simple meter (`S=2`) and `numerator = 3G` for compound meter (`S=3`). Numerator
+output does not identify a written denominator or time signature, and
+time-varying meter tracking remains unvalidated.
 
 ## Checkpoint bundle
 
@@ -239,14 +242,16 @@ The metrics are:
 | S accuracy | 0.99730 | 0.96739 | 0.98238 |
 | S balanced accuracy | — | — | 0.96664 |
 | Joint `(G,S)` accuracy | 0.96757 | 0.92663 | 0.94715 |
-| Canonical numerator accuracy | 0.95676 | 0.95924 | 0.95799 |
+| Canonical numerator accuracy | 0.96757 | 0.92663 | 0.94715 |
 
 Composition-macro joint accuracy is `0.96607` across 658 compositions. G recall
 is `0.7895/0.7313/0.9810` for G2/G3/G4. Joint-class recalls are `(2,2)=0.6667`,
-`(3,2)=0.7313`, `(4,2)=0.9857`, `(2,3)=0.8824`, `(3,3)` unavailable (zero
-support), and `(4,3)=0.0` (3 recordings). Numerator 6 receives probability
-mass from both `(3,2)` and `(2,3)`; numerator accuracy is computed after
-aggregating that mass, not by multiplying marginal argmax predictions.
+`(3,2)=0.7313`, `(4,2)=0.9857`, `(2,3)=0.8824`, `(3,3)` unavailable (zero support), and `(4,3)=0.0` (3 recordings). Under the
+conventional numerator mapping (`2, 3, 4, 6, 9, 12`, with simple `numerator = G`
+and compound `numerator = 3G`), all six classes remain distinct and canonical
+numerator accuracy equals joint `(G,S)` accuracy (`0.94715`). (An earlier
+collapsed pulse-count `G*S` metric gave `0.95799`, which measured pulse-count
+classification rather than conventional numerator accuracy.)
 
 `tools/reproduce_experiment16.py /path/to/measure-this-research-checkout`
 rebuilds the selected fusion metrics from the preserved feature cache. The

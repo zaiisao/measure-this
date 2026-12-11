@@ -1,4 +1,4 @@
-# Measure This
+# Measure This!
 
 Measure This extends [AlignBeat](https://github.com/zaiisao/AlignBeat) with a
 four-class rhythmic event model and a recording-level estimate of rhythmic
@@ -23,8 +23,11 @@ DB/B evidence from a separate frozen A0 acoustic checkpoint, while A5 supplies
 the public beat/downbeat/subdivision outputs and the features for both metrical
 readouts. The two acoustic checkpoints share the same architecture. Their
 probability product is an unconditional-G approximation, not a jointly
-normalized conditional meter model. Canonical numerator probabilities aggregate
-equivalent `G*S` classes. A numerator is not a written time signature.
+normalized conditional meter model. Canonical numerator outputs map the six
+supported `(G,S)` classes to the conventional numerators `2, 3, 4, 6, 9, 12`:
+simple meter (`S = 2`) has numerator `G`, and compound meter (`S = 3`) has
+numerator `3G`. A numerator is not a written time signature, and written
+denominators remain unsupported.
 
 This model estimates a constant rhythmic grouping for a recording. Time-varying
 meter tracking, denominators, asymmetric meters, and exact written time
@@ -64,6 +67,7 @@ prediction = predictor.predict_audio("recording.wav")
 print(prediction["beat_times"])
 print(prediction["downbeat_times"])
 print(prediction["subdivision_event_times"])
+print(prediction["G"], prediction["S"], prediction["numerator"])
 print(prediction["g_probabilities"])
 print(prediction["s_probabilities"])
 print(prediction["numerator_probabilities"])
@@ -71,9 +75,11 @@ print(prediction["numerator_probabilities"])
 
 `predict_mel` is also available for an already preprocessed `[frames,128]`
 log-mel spectrogram at 50 frames per second. Outputs include event candidates,
-beat-interval subdivision-count predictions, metrical probabilities, and a
-canonical numerator. `G` and `S` are grouping conventions used by this model;
-the numerator does not specify a denominator.
+beat-interval subdivision-count predictions, point predictions (`G`, `S`,
+`numerator`), metrical probabilities, and canonical numerator classes
+`(2, 3, 4, 6, 9, 12)`. `G` and `S` are grouping conventions used by this model
+(simple meter: `numerator = G`; compound meter: `numerator = 3G`); written
+denominators and time-varying meter tracking remain unsupported/unvalidated.
 
 ## Training and evaluation
 
@@ -96,8 +102,8 @@ python -m pytest -m 'not integration and not slow'
 ```
 
 The selected development evaluation used folds 0 and 5 and 738 constant-meter
-recordings. The reported joint `(G,S)` accuracy is 94.72%; this should not be
-read as canonical numerator accuracy. The clean inference utilities and saved
+recordings. Both the joint `(G,S)` accuracy and the canonical numerator accuracy
+are 94.72%. The clean inference utilities and saved
 feature-cache reproduction script are described in the provenance report.
 Development folds have been repeatedly inspected and are not independent test
 sets. No independent confirmation data were used for this reconstruction.
